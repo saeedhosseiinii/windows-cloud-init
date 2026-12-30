@@ -205,14 +205,18 @@ class TestExecCmd(unittest.TestCase):
     def test_process_ec2_order(self, _):
         self._test_process_ec2()
 
+    @testutils.ConfPatcher('retry_interrupted_scripts', True)
+    @mock.patch('time.monotonic')
     @mock.patch('time.sleep')
-    def _test_check_interrupted(self, mock_sleep, mock_get_os_utils,
+    def _test_check_interrupted(self, mock_sleep, mock_monotonic,
+                                mock_get_os_utils,
                                 shutting_down, expected, ret_val=1,
                                 already_interrupted=None, expected_saved=(),
                                 expected_sleeps=0):
         mock_osutils = mock_get_os_utils.return_value
         mock_osutils.get_config_value.return_value = already_interrupted
         mock_osutils.is_shutting_down.side_effect = shutting_down
+        mock_monotonic.side_effect = lambda: mock_sleep.call_count
 
         self.assertEqual(
             expected, execcmd.check_interrupted(ret_val, 'fake name'))
@@ -226,6 +230,12 @@ class TestExecCmd(unittest.TestCase):
         self._test_check_interrupted(
             mock_get_os_utils=mock_get_os_utils, shutting_down=[True],
             expected=execcmd.RET_INTERRUPTED, expected_saved=[1])
+
+    def test_check_interrupted_retry_disabled(self, mock_get_os_utils):
+        self.assertEqual(1, execcmd.check_interrupted(1, 'fake name'))
+        mock_osutils = mock_get_os_utils.return_value
+        mock_osutils.is_shutting_down.assert_not_called()
+        mock_osutils.set_config_value.assert_not_called()
 
     def test_check_interrupted_late_shutdown(self, mock_get_os_utils):
         self._test_check_interrupted(

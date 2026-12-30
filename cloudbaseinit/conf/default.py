@@ -217,6 +217,13 @@ class GlobalOptions(conf_base.Options):
                      'to be executed on every boot, even if a previous '
                      'execution was successful. '
                      'This list should be a subset of the enabled plugins'),
+            cfg.BoolOpt(
+                'retry_interrupted_scripts', default=False,
+                help='If a script is interrupted by a shutdown of the '
+                     'system or by the stop of the service, execute the '
+                     'local scripts or the user data once more on the next '
+                     'boot. The scripts that already ended are executed '
+                     'again too, so all of them need to be safe to repeat'),
             cfg.StrOpt(
                 'network_config_update',
                 default=constant.NETWORK_CONFIG_UPDATE_ONCE,

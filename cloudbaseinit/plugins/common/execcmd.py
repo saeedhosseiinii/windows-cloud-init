@@ -97,11 +97,13 @@ def _split_sections(multicmd):
 
 
 def _wait_for_shutdown(osutils):
-    for _ in range(SHUTDOWN_WAIT_SECONDS):
-        if osutils.is_shutting_down():
-            return True
+    # A call can take long while the service manager is busy
+    deadline = time.monotonic() + SHUTDOWN_WAIT_SECONDS
+    while not osutils.is_shutting_down():
+        if time.monotonic() >= deadline:
+            return False
         time.sleep(1)
-    return osutils.is_shutting_down()
+    return True
 
 
 def check_interrupted(ret_val, config_name):
@@ -116,7 +118,8 @@ def check_interrupted(ret_val, config_name):
     saved `config_name` is what remembers it. Without it, a script that
     restarts the system by itself would do it at every boot.
     """
-    if not ret_val or RET_START <= ret_val <= RET_END:
+    if (not CONF.retry_interrupted_scripts or not ret_val or
+            RET_START <= ret_val <= RET_END):
         return ret_val
 
     osutils = osutils_factory.get_os_utils()

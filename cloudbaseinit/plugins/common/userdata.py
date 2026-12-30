@@ -120,7 +120,8 @@ class UserDataPlugin(base.BasePlugin):
                         base.PLUGIN_EXECUTION_INTERRUPTED):
                     break
 
-            if not reboot:
+            if (not reboot and
+                    plugin_status != base.PLUGIN_EXECUTION_INTERRUPTED):
                 for handler_func in list(set(user_handlers.values())):
                     self._end_part_process_event(handler_func)
 

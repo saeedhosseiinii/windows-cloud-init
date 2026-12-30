@@ -226,6 +226,7 @@ class UserDataPluginTest(unittest.TestCase):
             expected_result=(base.PLUGIN_EXECUTION_INTERRUPTED, False),
             expected_parts=2)
 
+    @testutils.ConfPatcher('retry_interrupted_scripts', True)
     @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
     def test_process_user_data_script_interrupted(self, mock_get_os_utils):
         mock_osutils = mock_get_os_utils.return_value
