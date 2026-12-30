@@ -30,7 +30,8 @@ network_config_update = on_change
 # image has a well-known password, otherwise every guest keeps it.
 change_only_provided_settings = true
 
-# Windows asks for a new password at the first logon if the password comes from
-# the Cloud-Init tab. Remote Desktop with Network Level Authentication can refuse
-# such a logon, the console works. Uncomment this line to never ask for it.
-# first_logon_behaviour = no
+# Do not ask for a new password at the first logon. Without this line Windows
+# asks for it, because the password of the Cloud-Init tab is sent in clear text,
+# and Remote Desktop with Network Level Authentication can refuse such a logon.
+# The password also stays readable on the Cloud-Init drive, so change it later.
+first_logon_behaviour = no
