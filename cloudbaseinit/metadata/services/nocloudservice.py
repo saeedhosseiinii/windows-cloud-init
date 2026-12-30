@@ -47,6 +47,15 @@ class NoCloudNetworkConfigV1Parser(object):
         NETWORK_SERVICE_NAMESERVER
     ]
 
+    DYNAMIC_SUBNET_TYPES = [
+        'dhcp',
+        'dhcp4',
+        'dhcp6',
+        'ipv6_dhcpv6-stateful',
+        'ipv6_dhcpv6-stateless',
+        'ipv6_slaac'
+    ]
+
     def _parse_subnets(self, subnets, link_name):
         networks = []
 
@@ -61,7 +70,11 @@ class NoCloudNetworkConfigV1Parser(object):
                             subnet)
                 continue
 
-            if subnet.get("type") in ["dhcp", "dhcp6"]:
+            if subnet.get("type") in self.DYNAMIC_SUBNET_TYPES:
+                continue
+
+            if not subnet.get("address"):
+                LOG.warning("Subnet '%s' does not have an address", subnet)
                 continue
 
             routes = []

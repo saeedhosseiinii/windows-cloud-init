@@ -14,14 +14,17 @@
 
 
 import functools
+import textwrap
 import unittest
 import unittest.mock as mock
 
 from cloudbaseinit import exception
+from cloudbaseinit.metadata.services import nocloudservice
 from cloudbaseinit.models import network as network_model
 from cloudbaseinit.plugins.common import base as plugin_base
 from cloudbaseinit.plugins.common import networkconfig
 from cloudbaseinit.tests import testutils
+from cloudbaseinit.utils import serialization
 
 
 class TestNetworkConfigPlugin(unittest.TestCase):
@@ -542,3 +545,58 @@ class TestNetworkConfigPlugin(unittest.TestCase):
         # IPv6 address should get IPv6 gateway
         self.assertEqual(calls[1], mock.call(
             "eth0", "2001:db8::1", "96", "fe80::1", ["1.1.1.1"]))
+
+    @mock.patch("cloudbaseinit.osutils.factory.get_os_utils")
+    def _execute_nocloud(self, network_config, mock_get_os_utils):
+        network_data = serialization.parse_json_yaml(
+            textwrap.dedent(network_config))
+        service = mock.Mock()
+        service.get_network_details_v2.return_value = (
+            nocloudservice.NoCloudNetworkConfigParser.parse(network_data))
+        mock_os_utils = mock_get_os_utils.return_value
+        mock_os_utils.get_network_adapter_name_by_mac_address.return_value = \
+            "Ethernet"
+        mock_os_utils.set_static_network_config.return_value = False
+
+        ret = networkconfig.NetworkConfigPlugin().execute(service, {})
+
+        self.assertEqual((plugin_base.PLUGIN_EXECUTION_DONE, False), ret)
+        return mock_os_utils
+
+    def test_execute_nocloud_v1_proxmox_dynamic(self):
+        for subnet_types in (["dhcp4"], ["dhcp6"], ["ipv6_slaac"],
+                             ["dhcp4", "ipv6_slaac"]):
+            mock_os_utils = self._execute_nocloud("""
+                version: 1
+                config:
+                    - type: physical
+                      name: eth0
+                      mac_address: '52:54:00:00:00:01'
+                      subnets: [%s]
+                    - type: nameserver
+                      address:
+                      - '192.0.2.53'
+                """ % ", ".join("{type: %s}" % t for t in subnet_types))
+            mock_os_utils.rename_network_adapter.assert_called_once_with(
+                "Ethernet", "eth0")
+            mock_os_utils.set_static_network_config.assert_not_called()
+
+    def test_execute_nocloud_v1_proxmox_static_and_slaac(self):
+        mock_os_utils = self._execute_nocloud("""
+            version: 1
+            config:
+                - type: physical
+                  name: eth0
+                  mac_address: '52:54:00:00:00:01'
+                  subnets:
+                  - type: static
+                    address: '192.0.2.10'
+                    netmask: '255.255.255.0'
+                    gateway: '192.0.2.1'
+                  - type: ipv6_slaac
+                - type: nameserver
+                  address:
+                  - '192.0.2.53'
+            """)
+        mock_os_utils.set_static_network_config.assert_called_once_with(
+            "eth0", "192.0.2.10", "24", "192.0.2.1", ["192.0.2.53"])
