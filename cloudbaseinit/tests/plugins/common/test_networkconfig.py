@@ -549,7 +549,8 @@ class TestNetworkConfigPlugin(unittest.TestCase):
             replace_existing=True))
 
     @mock.patch("cloudbaseinit.osutils.factory.get_os_utils")
-    def _execute_nocloud(self, network_config, mock_get_os_utils):
+    def _execute_nocloud(self, network_config, mock_get_os_utils,
+                         network_adapters=()):
         network_data = serialization.parse_json_yaml(
             textwrap.dedent(network_config))
         service = mock.Mock()
@@ -558,6 +559,7 @@ class TestNetworkConfigPlugin(unittest.TestCase):
         mock_os_utils = mock_get_os_utils.return_value
         mock_os_utils.get_network_adapter_name_by_mac_address.return_value = \
             "Ethernet"
+        mock_os_utils.get_network_adapters.return_value = network_adapters
         mock_os_utils.set_static_network_config.return_value = False
 
         ret = networkconfig.NetworkConfigPlugin().execute(service, {})
@@ -698,3 +700,60 @@ class TestNetworkConfigPlugin(unittest.TestCase):
         self.assertTrue(any(
             "Ignoring gateway" in line and "203.0.113.1" in line
             for line in snatcher.output))
+
+    def _test_execute_nocloud_no_mac(self, network_config, adapter_name,
+                                     new_name):
+        mock_os_utils = self._execute_nocloud(
+            network_config,
+            network_adapters=[("Ethernet", "52:54:00:00:00:01"),
+                              (adapter_name, "52:54:00:00:00:02")])
+
+        (mock_os_utils.get_network_adapter_name_by_mac_address.
+            assert_not_called())
+        if new_name != adapter_name:
+            mock_os_utils.rename_network_adapter.assert_called_once_with(
+                adapter_name, new_name)
+        else:
+            mock_os_utils.rename_network_adapter.assert_not_called()
+        mock_os_utils.set_static_network_config.assert_called_once_with(
+            new_name, "192.0.2.10", "24", None, [], replace_existing=True)
+
+    def test_execute_nocloud_v1_no_mac(self):
+        self._test_execute_nocloud_no_mac("""
+            version: 1
+            config:
+            - type: physical
+              name: Ethernet0
+              subnets:
+              - type: static
+                address: 192.0.2.10/24
+            """, adapter_name="Ethernet0", new_name="Ethernet0")
+
+    def test_execute_nocloud_v2_no_mac(self):
+        self._test_execute_nocloud_no_mac("""
+            version: 2
+            ethernets:
+              Ethernet0:
+                addresses: ["192.0.2.10/24"]
+            """, adapter_name="Ethernet0", new_name="Ethernet0")
+
+    def test_execute_nocloud_v2_no_mac_set_name(self):
+        # The second name is the one after a previous execution
+        for adapter_name in ("Ethernet0", "lan"):
+            self._test_execute_nocloud_no_mac("""
+                version: 2
+                ethernets:
+                  Ethernet0:
+                    set-name: lan
+                    addresses: ["192.0.2.10/24"]
+                """, adapter_name=adapter_name, new_name="lan")
+
+    def test_execute_nocloud_v2_no_mac_unknown_name(self):
+        with self.assertRaisesRegex(
+                exception.ItemNotFoundException, "eth0.*MAC address"):
+            self._execute_nocloud("""
+                version: 2
+                ethernets:
+                  eth0:
+                    addresses: ["192.0.2.10/24"]
+                """, network_adapters=[("Ethernet", "52:54:00:00:00:01")])

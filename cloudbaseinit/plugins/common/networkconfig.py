@@ -188,14 +188,30 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         osutils.enable_network_adapter(link.name, link.enabled)
 
     @staticmethod
+    def _get_adapter_name(osutils, link):
+        if link.mac_address:
+            return osutils.get_network_adapter_name_by_mac_address(
+                link.mac_address)
+
+        # Without a MAC address the link id is the name of the adapter. After
+        # a previous execution the adapter already has the link name.
+        adapter_names = [name for name, _ in osutils.get_network_adapters()]
+        for name in (link.id, link.name):
+            if name in adapter_names:
+                return name
+
+        raise exception.ItemNotFoundException(
+            'Network link "%s" has no MAC address and there is no network '
+            'adapter with this name' % link.id)
+
+    @staticmethod
     def _process_physical_links(osutils, network_details):
         physical_links = [
             link for link in network_details.links if
             link.type == network_model.LINK_TYPE_PHYSICAL]
 
         for link in physical_links:
-            adapter_name = osutils.get_network_adapter_name_by_mac_address(
-                link.mac_address)
+            adapter_name = NetworkConfigPlugin._get_adapter_name(osutils, link)
 
             if adapter_name != link.name:
                 LOG.info(
