@@ -53,7 +53,7 @@ class UsersPluginTests(unittest.TestCase):
 
     @mock.patch(MODPATH + '.UsersPlugin._get_password')
     @mock.patch(MODPATH + '.UsersPlugin._create_user_logon')
-    @mock.patch(MODPATH + '.UsersPlugin._set_ssh_public_keys')
+    @mock.patch('cloudbaseinit.plugins.common.sshutils.set_public_keys')
     def test__create_user(self, mock_set_ssh_keys, mock_user_logon,
                           mock_get_pass):
         fake_user = {
@@ -99,6 +99,26 @@ class UsersPluginTests(unittest.TestCase):
             expected = ("The user is required to be enabled if public_keys "
                         "or create_home are set")
             self.assertEqual(expected, str(cm.exception))
+
+    @mock.patch(MODPATH + '.UsersPlugin._create_user_logon')
+    def test__create_user_inactive_no_create_home(self, mock_user_logon):
+        fake_user = {
+            'name': 'fake_user',
+            'inactive': True,
+            'no_create_home': True,
+            'passwd': 'Passw0rd'
+        }
+        mock_os_utils = mock.MagicMock()
+        mock_os_utils.get_maximum_password_length.return_value = 20
+        mock_os_utils.user_exists.return_value = False
+
+        self.users_plugin._create_user(fake_user, mock_os_utils)
+
+        mock_os_utils.create_user.assert_called_once_with('fake_user',
+                                                          'Passw0rd')
+        mock_os_utils.set_user_info.assert_called_once_with(
+            'fake_user', full_name=None, expire_interval=None, disabled=True)
+        self.assertFalse(mock_user_logon.called)
 
     @mock.patch(MODPATH + '.UsersPlugin._create_user')
     @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')

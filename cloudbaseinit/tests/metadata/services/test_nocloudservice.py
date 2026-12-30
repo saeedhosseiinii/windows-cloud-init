@@ -516,6 +516,22 @@ class TestNoCloudConfigDriveService(unittest.TestCase):
         self.assertEqual(None, self._config_drive._metadata_path)
 
     @mock.patch(MODULE_PATH + '.NoCloudConfigDriveService._get_meta_data')
+    def test_get_admin_credentials(self, mock_get_metadata):
+        mock_get_metadata.return_value = {
+            'admin-username': 'fake user',
+            'admin-password': 'fake password',
+        }
+        self.assertEqual('fake user', self._config_drive.get_admin_username())
+        self.assertEqual('fake password',
+                         self._config_drive.get_admin_password())
+
+    @mock.patch(MODULE_PATH + '.NoCloudConfigDriveService._get_meta_data')
+    def test_get_admin_credentials_not_set(self, mock_get_metadata):
+        mock_get_metadata.return_value = {}
+        self.assertIsNone(self._config_drive.get_admin_username())
+        self.assertIsNone(self._config_drive.get_admin_password())
+
+    @mock.patch(MODULE_PATH + '.NoCloudConfigDriveService._get_meta_data')
     def test_get_public_keys(self, mock_get_metadata):
         fake_key = 'fake key'
         expected_result = [fake_key]

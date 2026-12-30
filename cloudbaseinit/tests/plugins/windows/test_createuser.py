@@ -62,7 +62,7 @@ class CreateUserPluginTests(unittest.TestCase):
         mock_osutils.create_user_logon_session.assert_called_once_with(
             mock.sentinel.user_name,
             mock.sentinel.password,
-            True)
+            load_profile=True)
         mock_osutils.close_user_logon_session.assert_called_once_with(
             mock_token)
 
@@ -80,7 +80,7 @@ class CreateUserPluginTests(unittest.TestCase):
         mock_osutils.create_user_logon_session.assert_called_once_with(
             mock.sentinel.user_name,
             mock.sentinel.password,
-            True)
+            load_profile=True)
         self.assertFalse(mock_osutils.close_user_logon_session.called)
         logging_message = (
             "Cannot create a user logon session for user: \"%s\""

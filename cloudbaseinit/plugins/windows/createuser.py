@@ -29,7 +29,7 @@ class CreateUserPlugin(createuser.BaseCreateUserPlugin):
             # to access the user home, etc.
             token = osutils.create_user_logon_session(user_name,
                                                       password,
-                                                      True)
+                                                      load_profile=True)
             osutils.close_user_logon_session(token)
         except Exception:
             LOG.exception('Cannot create a user logon session for user: "%s"',

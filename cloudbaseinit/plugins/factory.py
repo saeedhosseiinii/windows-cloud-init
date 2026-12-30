@@ -53,6 +53,16 @@ OLD_PLUGINS = {
 }
 
 
+def check_plugins_per_boot():
+    enabled_plugins = [OLD_PLUGINS.get(class_path, class_path)
+                       for class_path in CONF.plugins]
+    for class_path in CONF.plugins_per_boot:
+        if class_path not in enabled_plugins:
+            LOG.warning("Plugin %r from plugins_per_boot is ignored, as it "
+                        "is not the class path of an enabled plugin",
+                        class_path)
+
+
 def load_plugins(stage):
     plugins = []
     cl = classloader.ClassLoader()

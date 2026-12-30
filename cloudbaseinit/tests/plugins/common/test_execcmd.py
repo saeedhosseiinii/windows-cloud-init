@@ -205,10 +205,82 @@ class TestExecCmd(unittest.TestCase):
     def test_process_ec2_order(self, _):
         self._test_process_ec2()
 
+    @mock.patch('time.sleep')
+    def _test_check_interrupted(self, mock_sleep, mock_get_os_utils,
+                                shutting_down, expected, ret_val=1,
+                                already_interrupted=None, expected_saved=(),
+                                expected_sleeps=0):
+        mock_osutils = mock_get_os_utils.return_value
+        mock_osutils.get_config_value.return_value = already_interrupted
+        mock_osutils.is_shutting_down.side_effect = shutting_down
+
+        self.assertEqual(
+            expected, execcmd.check_interrupted(ret_val, 'fake name'))
+
+        self.assertEqual([mock.call('fake name', value)
+                          for value in expected_saved],
+                         mock_osutils.set_config_value.call_args_list)
+        self.assertEqual(expected_sleeps, mock_sleep.call_count)
+
+    def test_check_interrupted(self, mock_get_os_utils):
+        self._test_check_interrupted(
+            mock_get_os_utils=mock_get_os_utils, shutting_down=[True],
+            expected=execcmd.RET_INTERRUPTED, expected_saved=[1])
+
+    def test_check_interrupted_late_shutdown(self, mock_get_os_utils):
+        self._test_check_interrupted(
+            mock_get_os_utils=mock_get_os_utils, ret_val=0xC000013A,
+            shutting_down=[False, False, True],
+            expected=execcmd.RET_INTERRUPTED, expected_saved=[1],
+            expected_sleeps=2)
+
+    def test_check_interrupted_script_failure(self, mock_get_os_utils):
+        wait = execcmd.SHUTDOWN_WAIT_SECONDS
+        self._test_check_interrupted(
+            mock_get_os_utils=mock_get_os_utils,
+            shutting_down=[False] * (wait + 1), expected=1,
+            expected_saved=[1, 0], expected_sleeps=wait)
+
+    def test_check_interrupted_again(self, mock_get_os_utils):
+        self._test_check_interrupted(
+            mock_get_os_utils=mock_get_os_utils, already_interrupted=1,
+            shutting_down=[True], expected=1)
+
+    def test_check_interrupted_script_ended(self, mock_get_os_utils):
+        for ret_val in (0, 1001, 1002, 1003):
+            self._test_check_interrupted(
+                mock_get_os_utils=mock_get_os_utils, ret_val=ret_val,
+                shutting_down=[True], expected=ret_val)
+
+    def test_check_interrupted_process_killed(self, mock_get_os_utils):
+        # The shutdown ends this process too, before it can save a status
+        self.assertRaises(
+            SystemExit, self._test_check_interrupted,
+            mock_get_os_utils=mock_get_os_utils,
+            shutting_down=[False, SystemExit], expected=None)
+        mock_get_os_utils.return_value.set_config_value.assert_called_with(
+            'fake name', 1)
+
+    def test_clear_interrupted(self, mock_get_os_utils):
+        mock_osutils = mock_get_os_utils.return_value
+        for plugin_status, saved, expected_calls in (
+                (base.PLUGIN_EXECUTION_DONE, 1, [mock.call('fake name', 0)]),
+                (base.PLUGIN_EXECUTE_ON_NEXT_BOOT, 1,
+                 [mock.call('fake name', 0)]),
+                (base.PLUGIN_EXECUTION_DONE, None, []),
+                (base.PLUGIN_EXECUTION_INTERRUPTED, 1, [])):
+            mock_osutils.reset_mock()
+            mock_osutils.get_config_value.return_value = saved
+            execcmd.clear_interrupted(plugin_status, 'fake name')
+            self.assertEqual(expected_calls,
+                             mock_osutils.set_config_value.call_args_list)
+
     def test_get_plugin_return_value(self, _):
         ret_val_map = {
             0: (base.PLUGIN_EXECUTION_DONE, False),
             1: (base.PLUGIN_EXECUTION_DONE, False),
+            execcmd.RET_INTERRUPTED: (base.PLUGIN_EXECUTION_INTERRUPTED,
+                                      False),
             "invalid": (base.PLUGIN_EXECUTION_DONE, False),
             1001: (base.PLUGIN_EXECUTION_DONE, True),
             1002: (base.PLUGIN_EXECUTE_ON_NEXT_BOOT, False),

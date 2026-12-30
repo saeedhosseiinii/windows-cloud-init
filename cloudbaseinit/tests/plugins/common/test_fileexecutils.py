@@ -15,6 +15,7 @@
 import unittest
 import unittest.mock as mock
 
+from cloudbaseinit.plugins.common import execcmd
 from cloudbaseinit.plugins.common import fileexecutils
 from cloudbaseinit.tests import testutils
 
@@ -64,3 +65,15 @@ class TestFileExecutilsPlugin(unittest.TestCase):
         retval = fileexecutils.exec_file("fake.py")
         mock_execute.assert_called_once_with()
         self.assertEqual(0, retval)
+
+    @mock.patch('cloudbaseinit.plugins.common.execcmd.'
+                'BaseCommand.execute')
+    def test_exec_file_interrupted(self, mock_execute, mock_get_os_utils):
+        mock_osutils = mock_get_os_utils.return_value
+        mock_osutils.get_config_value.return_value = None
+        mock_osutils.is_shutting_down.return_value = True
+        mock_execute.return_value = (b'', b'', 1)
+        self.assertEqual(execcmd.RET_INTERRUPTED,
+                         fileexecutils.exec_file("fake.py"))
+        mock_osutils.set_config_value.assert_called_once_with(
+            execcmd.LOCAL_SCRIPTS_INTERRUPTED, 1)

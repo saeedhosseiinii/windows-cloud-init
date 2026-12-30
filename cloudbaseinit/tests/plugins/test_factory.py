@@ -99,6 +99,33 @@ class TestPluginFactory(unittest.TestCase):
         self.assertEqual(["Could not import plugin module 'missing.plugin'"],
                          snatcher.output)
 
+    def _test_check_plugins_per_boot(self, plugins_per_boot, expected=()):
+        with testutils.ConfPatcher('plugins_per_boot', plugins_per_boot):
+            with testutils.LogSnatcher('cloudbaseinit.plugins.'
+                                       'factory') as snatcher:
+                factory.check_plugins_per_boot()
+
+        self.assertEqual(
+            ["Plugin %r from plugins_per_boot is ignored, as it is not the "
+             "class path of an enabled plugin" % name for name in expected],
+            snatcher.output)
+
+    def test_check_plugins_per_boot(self):
+        self._test_check_plugins_per_boot([])
+        self._test_check_plugins_per_boot(
+            ['cloudbaseinit.plugins.common.userdata.UserDataPlugin'])
+
+    def test_check_plugins_per_boot_not_enabled(self):
+        names = ['cloudbaseinit.plugins.common.userdata.UserDataPlugins',
+                 'cloudbaseinit.plugins.windows.userdata.UserDataPlugin']
+        self._test_check_plugins_per_boot(names, expected=names)
+
+    @testutils.ConfPatcher('plugins', ["cloudbaseinit.plugins.windows."
+                                       "userdata.UserDataPlugin"])
+    def test_check_plugins_per_boot_enabled_with_old_name(self):
+        self._test_check_plugins_per_boot(
+            ['cloudbaseinit.plugins.common.userdata.UserDataPlugin'])
+
     @testutils.ConfPatcher('plugins', ["cloudbaseinit.plugins.windows."
                                        "localscripts.LocalScriptsPlugin"])
     @mock.patch('cloudbaseinit.utils.classloader.ClassLoader.load_class')

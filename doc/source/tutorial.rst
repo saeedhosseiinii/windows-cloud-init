@@ -114,3 +114,21 @@ re-execute the plugin on the next boot:
 * 1001 - reboot and don't run the plugin again on next boot
 * 1002 - don't reboot now and run the plugin again on next boot
 * 1003 - reboot and run the plugin again on next boot
+
+The exit codes are valid for the whole plugin, not only for the script that returns them.
+When the plugin runs more than one script, for example the files in the local scripts folder
+or the parts of a multi-part user data:
+
+* if one of the scripts exits with 1002 or 1003, all of them are executed again on the next boot
+* if a script exits with 1001 or 1003, the scripts after it are skipped. After 1001, they are
+  not executed on the next boot either, because the plugin is not executed again
+
+If a script is still running when the system shuts down or restarts, or when the
+Cloudbase-Init service is stopped, it is interrupted, and the plugin is executed again on
+the next boot. If it is interrupted again, the plugin is not executed any more, because
+a script that restarts the system by itself would otherwise do it at every boot.
+Such a script should use the exit codes to request the reboot, or exit with 0 right after it
+starts the shutdown.
+
+To notice a shutdown, Cloudbase-Init waits up to 10 seconds after a script that ends with any
+other exit code than 0 and the ones above.

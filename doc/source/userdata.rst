@@ -202,10 +202,14 @@ The following cloud-config directives are supported:
            whereas on Windows the password is a plaintext string.
            If the password is not defined, a random password will be set.
         6. inactive - boolean value, defaults to False. If set to True, the user will
-           be disabled.
+           be disabled. This requires `no_create_home` to be set to True and
+           `ssh_authorized_keys` to be missing, otherwise the user is not created.
         7. expiredate - a string in the format <year>-<month>-<day>. Example: 2020-10-01.
         8. ssh_authorized_keys - a list of SSH public keys, that will be set in
-           ~/.ssh/authorized_keys.
+           ~/.ssh/authorized_keys. For the members of the local Administrators group,
+           they are also added to %ProgramData%\\ssh\\administrators_authorized_keys.
+        9. no_create_home - boolean value, defaults to False. If set to True, the profile
+           of the user is not created, unless `ssh_authorized_keys` is set.
 
     *Example:*
 

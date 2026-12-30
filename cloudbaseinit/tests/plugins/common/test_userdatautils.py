@@ -97,12 +97,28 @@ class UserDataUtilsTest(unittest.TestCase):
 
     @mock.patch('cloudbaseinit.plugins.common.userdatautils.'
                 'get_command')
-    def test_execute_user_data_script(self, mock_get_command, _):
+    @mock.patch('time.sleep', mock.Mock())
+    def _test_execute_user_data_script(self, mock_get_command,
+                                       mock_get_os_utils, shutting_down,
+                                       expected_ret_val):
+        mock_osutils = mock_get_os_utils.return_value
+        mock_osutils.get_config_value.return_value = None
+        mock_osutils.is_shutting_down.return_value = shutting_down
         mock_command = mock.Mock()
         mock_command.execute.return_value = (
-            mock.sentinel.output, mock.sentinel.error, -1
+            mock.sentinel.output, mock.sentinel.error, 1
         )
         mock_get_command.return_value = mock_command
         retval = userdatautils.execute_user_data_script(
             mock.sentinel.user_data)
-        self.assertEqual(-1, retval)
+        self.assertEqual(expected_ret_val, retval)
+
+    def test_execute_user_data_script(self, mock_get_os_utils):
+        self._test_execute_user_data_script(
+            mock_get_os_utils=mock_get_os_utils, shutting_down=False,
+            expected_ret_val=1)
+
+    def test_execute_user_data_script_interrupted(self, mock_get_os_utils):
+        self._test_execute_user_data_script(
+            mock_get_os_utils=mock_get_os_utils, shutting_down=True,
+            expected_ret_val=execcmd.RET_INTERRUPTED)

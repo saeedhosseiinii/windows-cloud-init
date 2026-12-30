@@ -17,6 +17,7 @@ import functools
 import os
 import re
 import tempfile
+import time
 import uuid
 
 from oslo_log import log as oslo_logging
@@ -49,6 +50,17 @@ NO_REBOOT = 0
 # important return values range
 RET_START = 1001
 RET_END = 1003
+
+# Used instead of the exit code of a script that was interrupted by a
+# shutdown. The exit codes of the Windows processes are never negative.
+RET_INTERRUPTED = -1
+
+# A shutdown can end the scripts some seconds before the state of the system
+# or of the service shows it.
+SHUTDOWN_WAIT_SECONDS = 10
+
+LOCAL_SCRIPTS_INTERRUPTED = "LocalScriptsInterrupted"
+USER_DATA_INTERRUPTED = "UserDataInterrupted"
 
 
 def _ec2_find_sections(data):
@@ -84,6 +96,52 @@ def _split_sections(multicmd):
         yield command
 
 
+def _wait_for_shutdown(osutils):
+    for _ in range(SHUTDOWN_WAIT_SECONDS):
+        if osutils.is_shutting_down():
+            return True
+        time.sleep(1)
+    return osutils.is_shutting_down()
+
+
+def check_interrupted(ret_val, config_name):
+    """Return `RET_INTERRUPTED` if the script was killed by a shutdown.
+
+    Such a script ends with a common exit code like 1, so it can be told from
+    a script that really failed only by looking at the state of the system.
+    The exit codes 0 and 1001-1003 mean that the script reached its end.
+
+    The shutdown can also end this process during the wait. No plugin status
+    is saved then, so the scripts are executed again on the next boot, and the
+    saved `config_name` is what remembers it. Without it, a script that
+    restarts the system by itself would do it at every boot.
+    """
+    if not ret_val or RET_START <= ret_val <= RET_END:
+        return ret_val
+
+    osutils = osutils_factory.get_os_utils()
+    if osutils.get_config_value(config_name):
+        LOG.warning('The scripts were already executed again after an '
+                    'interruption, they will not be executed another time')
+        return ret_val
+
+    osutils.set_config_value(config_name, 1)
+    if _wait_for_shutdown(osutils):
+        LOG.warning('The script was interrupted by a system shutdown or by '
+                    'the stop of the service')
+        return RET_INTERRUPTED
+    osutils.set_config_value(config_name, 0)
+    return ret_val
+
+
+def clear_interrupted(plugin_status, config_name):
+    """Forget an earlier interruption once the scripts were all executed."""
+    osutils = osutils_factory.get_os_utils()
+    if (plugin_status != base.PLUGIN_EXECUTION_INTERRUPTED and
+            osutils.get_config_value(config_name)):
+        osutils.set_config_value(config_name, 0)
+
+
 def get_plugin_return_value(ret_val):
     plugin_status = base.PLUGIN_EXECUTION_DONE
     reboot = False
@@ -93,7 +151,9 @@ def get_plugin_return_value(ret_val):
     except (ValueError, TypeError):
         ret_val = 0
 
-    if ret_val and RET_START <= ret_val <= RET_END:
+    if ret_val == RET_INTERRUPTED:
+        plugin_status = base.PLUGIN_EXECUTION_INTERRUPTED
+    elif ret_val and RET_START <= ret_val <= RET_END:
         reboot = bool(ret_val & 1)
         if ret_val & 2:
             plugin_status = base.PLUGIN_EXECUTE_ON_NEXT_BOOT

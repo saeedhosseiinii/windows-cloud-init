@@ -16,6 +16,7 @@ import unittest
 import unittest.mock as mock
 
 from cloudbaseinit import conf as cloudbaseinit_conf
+from cloudbaseinit.plugins.common import execcmd
 from cloudbaseinit.plugins.common.userdataplugins import cloudconfig
 from cloudbaseinit.tests import testutils
 
@@ -88,3 +89,38 @@ class CloudConfigPluginTests(unittest.TestCase):
     def test_invalid_type_empty(self):
         self._test_invalid_type('#comment',
                                 'Empty yaml stream provided.')
+
+    @mock.patch('cloudbaseinit.plugins.common.userdataplugins.'
+                'cloudconfigplugins.factory.load_plugins')
+    def _test_execute_exit_codes(self, mock_load_plugins, results,
+                                 expected_result):
+        names = ['plugin%d' % index for index in range(len(results))]
+        mock_load_plugins.return_value = {
+            name: mock.Mock(return_value=result)
+            for name, result in zip(names, results)}
+
+        executor = cloudconfig.CloudConfigPluginExecutor(
+            **dict.fromkeys(names))
+        self.assertEqual(expected_result, executor.execute())
+
+    def test_execute_no_reboot(self):
+        self._test_execute_exit_codes(results=[None, False],
+                                      expected_result=0)
+
+    def test_execute_reboot_required(self):
+        self._test_execute_exit_codes(results=[None, True, False],
+                                      expected_result=1003)
+
+    def test_execute_keeps_exit_code(self):
+        for exit_code in (1001, 1002, 1003):
+            self._test_execute_exit_codes(results=[None, exit_code, False],
+                                          expected_result=exit_code)
+
+    def test_execute_combines_exit_codes(self):
+        self._test_execute_exit_codes(results=[1001, 1002],
+                                      expected_result=1003)
+        self._test_execute_exit_codes(results=[True, 1001],
+                                      expected_result=1003)
+        self._test_execute_exit_codes(
+            results=[True, execcmd.RET_INTERRUPTED],
+            expected_result=execcmd.RET_INTERRUPTED)

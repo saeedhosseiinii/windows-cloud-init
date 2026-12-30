@@ -135,6 +135,55 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     def test_reboot_failed(self):
         self._test_reboot(ret_value=None, expected_ret_value=100)
 
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '._get_service_handle')
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '.get_service_status')
+    def _test_is_shutting_down(self, mock_get_service_status,
+                               mock_get_service_handle, session_metric=0,
+                               service_status="Running", winerror=None,
+                               expected_result=False):
+        self._win32api_mock.GetSystemMetrics.return_value = session_metric
+        mock_get_service_status.return_value = service_status
+        control_service = self._win32service_mock.ControlService
+        if winerror:
+            control_service.side_effect = fake.FakeError()
+            control_service.side_effect.winerror = winerror
+
+        with self.snatcher:
+            result = self._winutils.is_shutting_down()
+
+        self.assertEqual(expected_result, result)
+        self.assertEqual(
+            ["Shutdown state: session metric: %s, service status: %s, "
+             "service error: %s" % (session_metric, service_status, winerror)],
+            self.snatcher.output)
+        self._win32api_mock.GetSystemMetrics.assert_called_once_with(0x2000)
+        if service_status == "Stop Pending":
+            self.assertFalse(control_service.called)
+        else:
+            mock_get_service_handle.assert_called_once_with(
+                'cloudbase-init', self._win32service_mock.SERVICE_INTERROGATE)
+            control_service.assert_called_once_with(
+                mock_get_service_handle.return_value.__enter__.return_value,
+                self._win32service_mock.SERVICE_CONTROL_INTERROGATE)
+
+    def test_is_shutting_down_not(self):
+        self._test_is_shutting_down()
+
+    def test_is_shutting_down_session(self):
+        self._test_is_shutting_down(session_metric=1, expected_result=True)
+
+    def test_is_shutting_down_service_stop(self):
+        self._test_is_shutting_down(service_status="Stop Pending",
+                                    expected_result=True)
+
+    def test_is_shutting_down_control_refused(self):
+        self._test_is_shutting_down(winerror=1115, expected_result=True)
+
+    def test_is_shutting_down_service_not_active(self):
+        self._test_is_shutting_down(service_status="Stopped", winerror=1062)
+
     def _test_get_user_info(self, exc=None):
         userget_mock = self._win32net_mock.NetUserGetInfo
         level = mock.Mock()
@@ -1243,7 +1292,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         mock_set_credentials.assert_called_once_with(
             self._winutils._service_name, service_username,
             mock.sentinel.password)
-        self.assertEqual(mock_generate_password.call_count, 1)
+        mock_generate_password.assert_called_once_with(20)
         self.assertTrue(response)
 
     def test_reset_service_password(self):
@@ -2373,7 +2422,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self.assertEqual(mock.sentinel.execute_process, result)
 
     def test_get_password_maximum_length(self):
-        self.assertEqual(20, self._winutils.get_maximum_password_length())
+        self.assertEqual(127, self._winutils.get_maximum_password_length())
 
     @mock.patch('cloudbaseinit.osutils.windows.windows_tz')
     def test_set_timezone_fails(self, mock_windows_tz):
@@ -2906,15 +2955,52 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self._test_is_builtin_admin(sid_exists=True,
                                     sid_startswith=True, sid_endswith=True)
 
+    def _test_is_local_admin(self, local_groups=(), exc=None):
+        self._win32security_mock.LookupAccountSid.return_value = (
+            'Administrateurs', 'BUILTIN', 4)
+        get_local_groups = self._win32net_mock.NetUserGetLocalGroups
+        get_local_groups.return_value = local_groups
+        get_local_groups.side_effect = exc
+
+        result = self._winutils.is_local_admin(self._USERNAME)
+
+        convert_sid = self._win32security_mock.ConvertStringSidToSid
+        convert_sid.assert_called_once_with('S-1-5-32-544')
+        self._win32security_mock.LookupAccountSid.assert_called_once_with(
+            None, convert_sid.return_value)
+        get_local_groups.assert_called_once_with(None, self._USERNAME)
+        return result
+
+    def test_is_local_admin(self):
+        self.assertTrue(self._test_is_local_admin(
+            local_groups=['Utilisateurs', 'Administrateurs']))
+
+    def test_is_local_admin_not_member(self):
+        self.assertFalse(self._test_is_local_admin(
+            local_groups=['Administrators']))
+
+    def test_is_local_admin_no_user(self):
+        exc = self._win32net_mock.error(self._winutils.NERR_UserNotFound,
+                                        *([mock.Mock()] * 2))
+        self.assertFalse(self._test_is_local_admin(exc=exc))
+
+    def test_is_local_admin_error(self):
+        exc = self._win32net_mock.error(*([mock.Mock()] * 3))
+        self.assertRaises(exception.CloudbaseInitException,
+                          self._test_is_local_admin, exc=exc)
+
+    @mock.patch('os.path.isdir')
     @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils.'
                 'execute_system32_process')
     def _test_set_path_admin_acls(self, mock_execute_system32_process,
-                                  ret_val=None):
+                                  mock_isdir, ret_val=None, is_dir=True):
+        mock_isdir.return_value = is_dir
+        rights = "(OI)(CI)F" if is_dir else "F"
         mock_path = mock.sentinel.path
         expected_logging = ["Assigning admin ACLs on path: %s" % mock_path]
         expected_call = [
             "icacls.exe", mock_path, "/inheritance:r", "/grant:r",
-            "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]
+            "*S-1-5-18:%s" % rights, "*S-1-5-32-544:%s" % rights]
         mock_execute_system32_process.return_value = (
             mock.sentinel.out,
             mock.sentinel.err,
@@ -2932,6 +3018,9 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
 
     def test_test_set_path_admin_acls(self):
         self._test_set_path_admin_acls()
+
+    def test_set_path_admin_acls_file(self):
+        self._test_set_path_admin_acls(is_dir=False)
 
     def test_test_set_path_admin_acls_fail(self):
         self._test_set_path_admin_acls(ret_val=1)

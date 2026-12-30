@@ -94,4 +94,4 @@ def execute_user_data_script(user_data):
         LOG.debug('User_data stderr:\n%s', err)
 
     LOG.info('User_data script ended with return code: %d', ret_val)
-    return ret_val
+    return execcmd.check_interrupted(ret_val, execcmd.USER_DATA_INTERRUPTED)

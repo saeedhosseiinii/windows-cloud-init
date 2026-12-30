@@ -39,7 +39,11 @@ class LocalScriptsPlugin(base.BasePlugin):
                     execcmd.get_plugin_return_value(ret_val)
                 plugin_status = max(plugin_status, new_plugin_status)
                 reboot = reboot or new_reboot
-                if reboot:
+                if (reboot or new_plugin_status ==
+                        base.PLUGIN_EXECUTION_INTERRUPTED):
                     break
+
+            execcmd.clear_interrupted(
+                plugin_status, execcmd.LOCAL_SCRIPTS_INTERRUPTED)
 
         return plugin_status, reboot

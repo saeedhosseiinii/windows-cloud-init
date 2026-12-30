@@ -25,6 +25,10 @@ class BaseOSUtils(object):
     def reboot(self):
         raise NotImplementedError()
 
+    def is_shutting_down(self):
+        """Check if the system is shutting down or the service is stopping."""
+        return False
+
     def user_exists(self, username):
         raise NotImplementedError()
 
@@ -65,6 +69,9 @@ class BaseOSUtils(object):
         raise NotImplementedError()
 
     def is_builtin_admin(self, username):
+        raise NotImplementedError()
+
+    def is_local_admin(self, username):
         raise NotImplementedError()
 
     def set_user_password(self, username, password, password_expires=False):

@@ -84,11 +84,14 @@ class UserDataPluginTest(unittest.TestCase):
     def test_write_userdata(self):
         self._test_write_userdata(os_exists_effects=(False, True))
 
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils', mock.MagicMock())
     @mock.patch('cloudbaseinit.plugins.common.userdata.UserDataPlugin'
                 '._process_user_data')
     def _test_execute(self, mock_process_user_data, ret_val):
         mock_service = mock.MagicMock()
         mock_service.get_decoded_user_data.side_effect = [ret_val]
+        mock_process_user_data.return_value = (base.PLUGIN_EXECUTION_DONE,
+                                               True)
 
         response = self._userdata.execute(service=mock_service,
                                           shared_data=None)
@@ -121,7 +124,6 @@ class UserDataPluginTest(unittest.TestCase):
         MIIDGTCCAgGgAwIBAgIJAN5fj7R5dNrMMA0GCSqGSIb3DQEBCwUAMCExHzAdBgNV
         BAMTFmNsb3VkYmFzZS1pbml0LWV4YW1wbGUwHhcNMTUwNDA4MTIyNDI1WhcNMjUw
         ''')
-        expected_logging = ['User data content:\n%s' % fake_user_data]
         mock_get_as_string.return_value = fake_user_data
 
         with testutils.LogSnatcher('cloudbaseinit.plugins.common.'
@@ -132,7 +134,7 @@ class UserDataPluginTest(unittest.TestCase):
         mock_message_from_string.assert_called_once_with(
             mock_get_as_string.return_value)
         self.assertEqual(response, mock_message_from_string().walk())
-        self.assertEqual(expected_logging, snatcher.output)
+        self.assertEqual([], snatcher.output)
 
     def test_get_header(self):
         fake_data = "fake-user-data"
@@ -182,6 +184,83 @@ class UserDataPluginTest(unittest.TestCase):
     def test_process_user_data_multipart_reboot_false(self):
         self._test_process_user_data(user_data=b'Content-Type: multipart',
                                      reboot=False)
+
+    @mock.patch('cloudbaseinit.plugins.common.userdataplugins.factory.'
+                'load_plugins')
+    @mock.patch('cloudbaseinit.plugins.common.userdata.UserDataPlugin'
+                '._parse_mime')
+    @mock.patch('cloudbaseinit.plugins.common.userdata.UserDataPlugin'
+                '._process_part')
+    def _test_process_user_data_multipart_status(
+            self, mock_process_part, mock_parse_mime, mock_load_plugins,
+            part_results, expected_result, expected_parts):
+        mock_parse_mime.return_value = [mock.Mock() for _ in part_results]
+        mock_process_part.side_effect = part_results
+
+        response = self._userdata._process_user_data(
+            user_data=b'Content-Type: multipart', service=mock.Mock())
+
+        self.assertEqual(expected_result, response)
+        self.assertEqual(expected_parts, mock_process_part.call_count)
+
+    def test_process_user_data_multipart_keeps_next_boot_status(self):
+        self._test_process_user_data_multipart_status(
+            part_results=[(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, False),
+                          (base.PLUGIN_EXECUTION_DONE, False)],
+            expected_result=(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, False),
+            expected_parts=2)
+
+    def test_process_user_data_multipart_next_boot_then_reboot(self):
+        self._test_process_user_data_multipart_status(
+            part_results=[(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, False),
+                          (base.PLUGIN_EXECUTION_DONE, True),
+                          (base.PLUGIN_EXECUTION_DONE, False)],
+            expected_result=(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, True),
+            expected_parts=2)
+
+    def test_process_user_data_multipart_interrupted(self):
+        self._test_process_user_data_multipart_status(
+            part_results=[(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, False),
+                          (base.PLUGIN_EXECUTION_INTERRUPTED, False),
+                          (base.PLUGIN_EXECUTION_DONE, False)],
+            expected_result=(base.PLUGIN_EXECUTION_INTERRUPTED, False),
+            expected_parts=2)
+
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    def test_process_user_data_script_interrupted(self, mock_get_os_utils):
+        mock_osutils = mock_get_os_utils.return_value
+        mock_osutils.is_shutting_down.return_value = True
+        mock_osutils.get_config_value.return_value = None
+        mock_osutils.get_default_script_exec_header.return_value = 'rem cmd'
+        mock_osutils.execute_process.return_value = (b'', b'', 1)
+        multipart = textwrap.dedent('''\
+            Content-Type: multipart/mixed; boundary="fake"
+
+            --fake
+            Content-Type: text/x-shellscript
+            Content-Disposition: attachment; filename="cloudbaseinit-fake.py"
+
+            print()
+            --fake--
+            ''').encode()
+
+        for user_data in (b'#!/usr/bin/env python\nprint()',
+                          b'#cloud-config\nruncmd: [cmd]',
+                          multipart):
+            self.assertEqual(
+                (base.PLUGIN_EXECUTION_INTERRUPTED, False),
+                self._userdata._process_user_data(user_data, mock.Mock()))
+
+    @mock.patch('cloudbaseinit.plugins.common.sshutils.set_public_keys')
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    def test_process_user_data_default_user(self, mock_get_os_utils,
+                                            mock_set_public_keys):
+        response = self._userdata._process_user_data(
+            b'#cloud-config\nssh_authorized_keys: [key]\nusers: [default]\n',
+            mock.Mock())
+
+        self.assertEqual((base.PLUGIN_EXECUTION_DONE, False), response)
+        self.assertFalse(mock_set_public_keys.called)
 
     def test_process_user_data_non_multipart(self):
         self._test_process_user_data(user_data=b'Content-Type: non-multipart',
@@ -390,6 +469,7 @@ class UserDataPluginTest(unittest.TestCase):
             user_data=user_data, expected_userdata=user_data)
 
 
+@mock.patch('cloudbaseinit.osutils.factory.get_os_utils', mock.MagicMock())
 class TestCloudConfig(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

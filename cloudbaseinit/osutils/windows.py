@@ -338,6 +338,7 @@ class WindowsUtils(base.BaseOSUtils):
     ERROR_MEMBER_IN_ALIAS = 1378
     ERROR_INVALID_MEMBER = 1388
     ERROR_NO_MORE_FILES = 18
+    ERROR_SHUTDOWN_IN_PROGRESS = 1115
 
     STATUS_REVISION_MISMATCH = 0xC0000059
 
@@ -422,6 +423,11 @@ class WindowsUtils(base.BaseOSUtils):
 
     VER_NT_WORKSTATION = 1
 
+    SM_SHUTTINGDOWN = 0x2000
+
+    _LOCAL_ADMINISTRATORS_SID = "S-1-5-32-544"
+    _SERVICE_PASSWORD_LENGTH = 20
+
     def __init__(self):
         self._network_team_manager = None
 
@@ -433,6 +439,30 @@ class WindowsUtils(base.BaseOSUtils):
             if not ret_val:
                 raise exception.WindowsCloudbaseInitException(
                     "Reboot failed: %r")
+
+    def is_shutting_down(self):
+        session_metric = win32api.GetSystemMetrics(self.SM_SHUTTINGDOWN)
+        service_status = None
+        service_error = None
+        try:
+            service_status = self.get_service_status(self._service_name)
+            if service_status != self.SERVICE_STATUS_STOP_PENDING:
+                # This does not change the service, but it is refused with
+                # ERROR_SHUTDOWN_IN_PROGRESS during a system shutdown.
+                with self._get_service_handle(
+                        self._service_name,
+                        win32service.SERVICE_INTERROGATE) as hs:
+                    win32service.ControlService(
+                        hs, win32service.SERVICE_CONTROL_INTERROGATE)
+        except pywintypes.error as ex:
+            service_error = ex.winerror
+
+        LOG.debug("Shutdown state: session metric: %s, service status: %s, "
+                  "service error: %s",
+                  session_metric, service_status, service_error)
+        return bool(session_metric or
+                    service_status == self.SERVICE_STATUS_STOP_PENDING or
+                    service_error == self.ERROR_SHUTDOWN_IN_PROGRESS)
 
     def user_exists(self, username):
         try:
@@ -520,6 +550,20 @@ class WindowsUtils(base.BaseOSUtils):
     def is_builtin_admin(self, username):
         sid = self.get_user_sid(username)
         return sid and sid.startswith(u"S-1-5-") and sid.endswith(u"-500")
+
+    def is_local_admin(self, username):
+        # The name of the Administrators group depends on the OS language
+        administrators_name = win32security.LookupAccountSid(
+            None, win32security.ConvertStringSidToSid(
+                self._LOCAL_ADMINISTRATORS_SID))[0]
+        try:
+            return administrators_name in win32net.NetUserGetLocalGroups(
+                None, username)
+        except win32net.error as ex:
+            if ex.args[0] == self.NERR_UserNotFound:
+                return False
+            raise exception.CloudbaseInitException(
+                "Failed to get the user local groups: %s" % ex.args[2])
 
     def _get_user_info(self, username, level):
         try:
@@ -1330,8 +1374,8 @@ class WindowsUtils(base.BaseOSUtils):
             return None
 
         LOG.debug('Resetting password for service user: %s', service_username)
-        maximum_length = self.get_maximum_password_length()
-        password = self.generate_random_password(maximum_length)
+        password = self.generate_random_password(
+            self._SERVICE_PASSWORD_LENGTH)
         self.set_user_password(username, password)
         self.set_service_credentials(
             self._service_name, service_username, password)
@@ -1775,7 +1819,8 @@ class WindowsUtils(base.BaseOSUtils):
                                     decode_output=decode_output, shell=shell)
 
     def get_maximum_password_length(self):
-        return 20
+        # PWLEN (256 bytes) from lmcons.h, without the null terminator
+        return 127
 
     def set_timezone(self, timezone_name):
         windows_name = windows_tz.tz_win.get(timezone_name)
@@ -1845,9 +1890,12 @@ class WindowsUtils(base.BaseOSUtils):
         LOG.debug("Assigning admin ACLs on path: %s", path)
         # Sets ACLs for "NT AUTHORITY\SYSTEM" and "BUILTIN\Administrators"
         # TODO(alexpilotti): replace with SetNamedSecurityInfo
+        # The inheritance flags are valid only for folders
+        rights = "(OI)(CI)F" if os.path.isdir(path) else "F"
         (out, err, ret_val) = self.execute_system32_process([
             "icacls.exe", path, "/inheritance:r", "/grant:r",
-            "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])
+            "*S-1-5-18:%s" % rights,
+            "*%s:%s" % (self._LOCAL_ADMINISTRATORS_SID, rights)])
         if ret_val:
             raise exception.CloudbaseInitException(
                 'Failed to set path ACLs.\nOutput: %(out)s\nError:'

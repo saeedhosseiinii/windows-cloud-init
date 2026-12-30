@@ -144,6 +144,8 @@ Capabilities:
     * instance id
     * hostname
     * public keys
+    * admin user name
+    * admin user password
     * static network configuration (Debian and `network config v1
       <https://cloudinit.readthedocs.io/en/22.4.2/topics/network-config-format-v1.html>`__
       formats)
@@ -176,6 +178,13 @@ Example metadata:
       gateway 10.0.0.1
       hwaddress ether 00:11:22:33:44:55
     hostname: windowshost1
+    admin-username: Admin
+    admin-password: "Passw0rd"
+
+The `admin-username` and `admin-password` values are optional. When set,
+`admin-username` replaces the `username` configuration option, and
+`admin-password` is used if `inject_user_password` is enabled. The password is
+stored in clear text on the drive, so it should be changed after the first logon.
 
 Cloud-init's `network config v1
 <https://cloudinit.readthedocs.io/en/latest/topics/network-config-format-v1.html>`_
@@ -335,8 +344,8 @@ Config options for `default` section:
     * retry_count_interval (integer: 4)
 
 
-Ubuntu MaaS
------------
+Canonical MAAS
+--------------
 
 .. class:: cloudbaseinit.metadata.services.maasservice.MaaSHttpService
 

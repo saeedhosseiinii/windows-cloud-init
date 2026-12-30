@@ -54,7 +54,10 @@ class UserDataPlugin(base.BasePlugin):
             self._write_userdata(user_data, user_data_path)
 
         if CONF.process_userdata:
-            return self._process_user_data(user_data, service)
+            plugin_status, reboot = self._process_user_data(user_data, service)
+            execcmd.clear_interrupted(
+                plugin_status, execcmd.USER_DATA_INTERRUPTED)
+            return plugin_status, reboot
         return base.PLUGIN_EXECUTION_DONE, False
 
     @staticmethod
@@ -81,7 +84,6 @@ class UserDataPlugin(base.BasePlugin):
     @staticmethod
     def _parse_mime(user_data):
         user_data_str = encoding.get_as_string(user_data)
-        LOG.debug('User data content:\n%s', user_data_str)
         return email.message_from_string(user_data_str).walk()
 
     @staticmethod
@@ -111,10 +113,11 @@ class UserDataPlugin(base.BasePlugin):
             user_handlers = {}
 
             for part in self._parse_mime(user_data):
-                (plugin_status, reboot) = self._process_part(part,
-                                                             user_data_plugins,
-                                                             user_handlers)
-                if reboot:
+                (new_plugin_status, reboot) = self._process_part(
+                    part, user_data_plugins, user_handlers)
+                plugin_status = max(plugin_status, new_plugin_status)
+                if (reboot or new_plugin_status ==
+                        base.PLUGIN_EXECUTION_INTERRUPTED):
                     break
 
             if not reboot:
