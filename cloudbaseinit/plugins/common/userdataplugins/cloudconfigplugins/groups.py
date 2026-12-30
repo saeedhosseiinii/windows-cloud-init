@@ -28,6 +28,13 @@ LOG = oslo_logging.getLogger(__name__)
 class GroupsPlugin(base.BaseCloudConfigPlugin):
     """Creates groups given in cloud-config for the underlying platform."""
 
+    @staticmethod
+    def _get_members(members):
+        if isinstance(members, str):
+            return [name.strip() for name in members.split(',')
+                    if name.strip()]
+        return [] if members is None else members
+
     def process(self, data):
         """Process the given data received from the cloud-config userdata.
 
@@ -37,7 +44,11 @@ class GroupsPlugin(base.BaseCloudConfigPlugin):
             raise exception.CloudbaseInitException(
                 "Can't process the type of data %r" % type(data))
 
+        if isinstance(data, dict):
+            data = [{name: members} for name, members in data.items()]
+
         osutils = osutils_factory.get_os_utils()
+        errors = []
 
         for item in data:
             group_name = None
@@ -65,11 +76,15 @@ class GroupsPlugin(base.BaseCloudConfigPlugin):
                     osutils.create_group(group_name)
                 else:
                     LOG.warning("Group '%s' already exists" % group_name)
-                for group_user in group_users:
+                for group_user in self._get_members(group_users):
                     osutils.add_user_to_local_group(group_user, group_name)
             except Exception as exc:
-                raise exception.CloudbaseInitException(
+                # A member that does not exist must not stop the other groups
+                errors.append(
                     "Group '%s' could not be configured. Exception code: %s"
                     % (group_name, exc))
+
+        if errors:
+            raise exception.CloudbaseInitException("; ".join(errors))
 
         return False
