@@ -71,6 +71,9 @@ class BaseOSUtils(object):
     def is_builtin_admin(self, username):
         raise NotImplementedError()
 
+    def is_local_admin(self, username):
+        raise NotImplementedError()
+
     def set_user_password(self, username, password, password_expires=False):
         raise NotImplementedError()
 

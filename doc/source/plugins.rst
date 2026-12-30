@@ -181,6 +181,12 @@ Creates an **authorized_keys** file in the user's home directory containing
 the SSH keys provided in the metadata. It is needed by the plugin responsible
 for encrypting and setting passwords.
 
+If the user is a member of the local Administrators group, the keys are also
+added to *%ProgramData%\\ssh\\administrators_authorized_keys*, which is the file that
+the default configuration of the Windows OpenSSH server uses for all the
+administrators. The keys that are already in this file are kept, and any
+of them can be used to log on as any member of the group.
+
 Config options:
 
     * username (string: "Admin")

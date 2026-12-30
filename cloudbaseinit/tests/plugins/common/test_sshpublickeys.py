@@ -12,11 +12,9 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-import os
 import unittest
 import unittest.mock as mock
 
-from cloudbaseinit import exception
 from cloudbaseinit.plugins.common import base
 from cloudbaseinit.plugins.common import sshpublickeys
 from cloudbaseinit.tests.metadata import fake_json_response
@@ -32,49 +30,22 @@ class SetUserSSHPublicKeysPluginTests(unittest.TestCase):
 
     @testutils.ConfPatcher('username', 'fake_username')
     @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
-    @mock.patch('os.path')
-    @mock.patch('os.makedirs')
-    def _test_execute(self, mock_os_makedirs, mock_os_path,
-                      mock_get_os_utils, user_home,
-                      metadata_provided_username=False):
+    @mock.patch('cloudbaseinit.plugins.common.sshutils.set_public_keys')
+    def _test_execute(self, mock_set_public_keys, mock_get_os_utils,
+                      metadata_username, expected_username):
         mock_service = mock.MagicMock()
-        mock_osutils = mock.MagicMock()
-        fake_shared_data = 'fake data'
         mock_service.get_public_keys.return_value = self.fake_data
-        fake_username = 'fake_username'
-        if metadata_provided_username:
-            fake_username = mock.MagicMock()
-            mock_service.get_admin_username.return_value = fake_username
-        else:
-            mock_service.get_admin_username.return_value = None
-        mock_get_os_utils.return_value = mock_osutils
-        mock_osutils.get_user_home.return_value = user_home
-        mock_os_path.exists.return_value = False
+        mock_service.get_admin_username.return_value = metadata_username
 
-        if user_home is None:
-            self.assertRaises(exception.CloudbaseInitException,
-                              self._set_ssh_keys_plugin.execute,
-                              mock_service, fake_shared_data)
-        else:
-            with mock.patch('cloudbaseinit.plugins.common.sshpublickeys'
-                            '.open',
-                            mock.mock_open(), create=True):
-                response = self._set_ssh_keys_plugin.execute(mock_service,
-                                                             fake_shared_data)
-                mock_service.get_public_keys.assert_called_with()
-                mock_osutils.get_user_home.assert_called_with(
-                    fake_username)
-                self.assertEqual(2, mock_os_path.join.call_count)
-                mock_os_makedirs.assert_called_once_with(mock_os_path.join())
+        response = self._set_ssh_keys_plugin.execute(mock_service, {})
 
-                self.assertEqual((base.PLUGIN_EXECUTION_DONE, False), response)
+        mock_set_public_keys.assert_called_once_with(
+            expected_username, self.fake_data, mock_get_os_utils.return_value)
+        self.assertEqual((base.PLUGIN_EXECUTION_DONE, False), response)
 
-    def test_execute_with_user_home(self):
-        fake_user_home = os.path.join('fake', 'home')
-        self._test_execute(user_home=fake_user_home)
-
-    def test_execute_with_no_user_home(self):
-        self._test_execute(user_home=None)
+    def test_execute(self):
+        self._test_execute(metadata_username=None,
+                           expected_username='fake_username')
 
     def test_no_public_keys(self):
         mock_service = mock.Mock()
@@ -88,6 +59,5 @@ class SetUserSSHPublicKeysPluginTests(unittest.TestCase):
         self.assertEqual(expected_logging, snatcher.output)
 
     def test_execute_with_user_provided_by_metadata(self):
-        fake_user_home = os.path.join('fake', 'home')
-        self._test_execute(user_home=fake_user_home,
-                           metadata_provided_username=True)
+        self._test_execute(metadata_username='metadata_username',
+                           expected_username='metadata_username')

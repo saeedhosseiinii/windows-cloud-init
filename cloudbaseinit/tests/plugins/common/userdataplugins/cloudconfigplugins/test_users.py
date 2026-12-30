@@ -53,7 +53,7 @@ class UsersPluginTests(unittest.TestCase):
 
     @mock.patch(MODPATH + '.UsersPlugin._get_password')
     @mock.patch(MODPATH + '.UsersPlugin._create_user_logon')
-    @mock.patch(MODPATH + '.UsersPlugin._set_ssh_public_keys')
+    @mock.patch('cloudbaseinit.plugins.common.sshutils.set_public_keys')
     def test__create_user(self, mock_set_ssh_keys, mock_user_logon,
                           mock_get_pass):
         fake_user = {

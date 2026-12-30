@@ -205,7 +205,8 @@ The following cloud-config directives are supported:
            be disabled.
         7. expiredate - a string in the format <year>-<month>-<day>. Example: 2020-10-01.
         8. ssh_authorized_keys - a list of SSH public keys, that will be set in
-           ~/.ssh/authorized_keys.
+           ~/.ssh/authorized_keys. For the members of the local Administrators group,
+           they are also added to %ProgramData%\\ssh\\administrators_authorized_keys.
 
     *Example:*
 

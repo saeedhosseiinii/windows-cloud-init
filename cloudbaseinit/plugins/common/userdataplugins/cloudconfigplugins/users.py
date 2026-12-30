@@ -13,13 +13,13 @@
 #    under the License.
 
 import datetime
-import os
 
 from oslo_log import log as oslo_logging
 
 from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit import exception
 from cloudbaseinit.osutils import factory as osutils_factory
+from cloudbaseinit.plugins.common import sshutils
 from cloudbaseinit.plugins.common.userdataplugins.cloudconfigplugins import (
     base
 )
@@ -88,22 +88,6 @@ class UsersPlugin(base.BaseCloudConfigPlugin):
             LOG.exception('Cannot create a user logon session for user: "%s"',
                           user_name)
 
-    @staticmethod
-    def _set_ssh_public_keys(user_name, public_keys, osutils):
-        user_home = osutils.get_user_home(user_name)
-        if not user_home:
-            raise exception.CloudbaseInitException("User profile not found!")
-
-        user_ssh_dir = os.path.join(user_home, '.ssh')
-        if not os.path.exists(user_ssh_dir):
-            os.makedirs(user_ssh_dir)
-
-        authorized_keys_path = os.path.join(user_ssh_dir, "authorized_keys")
-        LOG.info("Writing SSH public keys in: %s" % authorized_keys_path)
-        with open(authorized_keys_path, 'w') as f:
-            for public_key in public_keys:
-                f.write(public_key + "\n")
-
     def _create_user(self, item, osutils):
             user_name = item.get('name', None)
             password = self._get_password(item, osutils)
@@ -142,7 +126,7 @@ class UsersPlugin(base.BaseCloudConfigPlugin):
                 self._create_user_logon(user_name, password, osutils)
 
             if public_keys:
-                self._set_ssh_public_keys(user_name, public_keys, osutils)
+                sshutils.set_public_keys(user_name, public_keys, osutils)
 
     def process(self, data):
         """Process the given data received from the cloud-config userdata.

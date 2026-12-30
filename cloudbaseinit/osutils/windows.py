@@ -425,6 +425,8 @@ class WindowsUtils(base.BaseOSUtils):
 
     SM_SHUTTINGDOWN = 0x2000
 
+    _LOCAL_ADMINISTRATORS_SID = "S-1-5-32-544"
+
     def __init__(self):
         self._network_team_manager = None
 
@@ -547,6 +549,20 @@ class WindowsUtils(base.BaseOSUtils):
     def is_builtin_admin(self, username):
         sid = self.get_user_sid(username)
         return sid and sid.startswith(u"S-1-5-") and sid.endswith(u"-500")
+
+    def is_local_admin(self, username):
+        # The name of the Administrators group depends on the OS language
+        administrators_name = win32security.LookupAccountSid(
+            None, win32security.ConvertStringSidToSid(
+                self._LOCAL_ADMINISTRATORS_SID))[0]
+        try:
+            return administrators_name in win32net.NetUserGetLocalGroups(
+                None, username)
+        except win32net.error as ex:
+            if ex.args[0] == self.NERR_UserNotFound:
+                return False
+            raise exception.CloudbaseInitException(
+                "Failed to get the user local groups: %s" % ex.args[2])
 
     def _get_user_info(self, username, level):
         try:
@@ -1822,9 +1838,12 @@ class WindowsUtils(base.BaseOSUtils):
         LOG.debug("Assigning admin ACLs on path: %s", path)
         # Sets ACLs for "NT AUTHORITY\SYSTEM" and "BUILTIN\Administrators"
         # TODO(alexpilotti): replace with SetNamedSecurityInfo
+        # The inheritance flags are valid only for folders
+        rights = "(OI)(CI)F" if os.path.isdir(path) else "F"
         (out, err, ret_val) = self.execute_system32_process([
             "icacls.exe", path, "/inheritance:r", "/grant:r",
-            "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])
+            "*S-1-5-18:%s" % rights,
+            "*%s:%s" % (self._LOCAL_ADMINISTRATORS_SID, rights)])
         if ret_val:
             raise exception.CloudbaseInitException(
                 'Failed to set path ACLs.\nOutput: %(out)s\nError:'

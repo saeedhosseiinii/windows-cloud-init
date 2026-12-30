@@ -251,6 +251,17 @@ class UserDataPluginTest(unittest.TestCase):
                 (base.PLUGIN_EXECUTION_INTERRUPTED, False),
                 self._userdata._process_user_data(user_data, mock.Mock()))
 
+    @mock.patch('cloudbaseinit.plugins.common.sshutils.set_public_keys')
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    def test_process_user_data_default_user(self, mock_get_os_utils,
+                                            mock_set_public_keys):
+        response = self._userdata._process_user_data(
+            b'#cloud-config\nssh_authorized_keys: [key]\nusers: [default]\n',
+            mock.Mock())
+
+        self.assertEqual((base.PLUGIN_EXECUTION_DONE, False), response)
+        self.assertFalse(mock_set_public_keys.called)
+
     def test_process_user_data_non_multipart(self):
         self._test_process_user_data(user_data=b'Content-Type: non-multipart',
                                      reboot=False)
