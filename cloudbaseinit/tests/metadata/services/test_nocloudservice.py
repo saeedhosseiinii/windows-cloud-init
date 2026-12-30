@@ -325,6 +325,32 @@ class TestNoCloudNetworkConfigV1Parser(unittest.TestCase):
                         dns_nameservers=None, routes=[])], result)
         self.assertIn("does not have an address", self.snatcher.output[0])
 
+    @ddt.data(("192.0.2.53", ["192.0.2.53"]),
+              ("192.0.2.53 192.0.2.54", ["192.0.2.53", "192.0.2.54"]),
+              (["192.0.2.53"], ["192.0.2.53"]),
+              (None, None))
+    @ddt.unpack
+    def test_parse_subnets_dns(self, nameservers, expected_nameservers):
+        result = self._parser._parse_subnets(
+            [{"type": "static", "address": "192.0.2.10/24",
+              "dns_nameservers": nameservers}], "eth0")
+
+        self.assertEqual(expected_nameservers, result[0].dns_nameservers)
+
+    @ddt.data(("192.0.2.53", ["192.0.2.53"]),
+              ("192.0.2.53, 192.0.2.54", ["192.0.2.53", "192.0.2.54"]),
+              (["192.0.2.53"], ["192.0.2.53"]),
+              (None, []))
+    @ddt.unpack
+    def test_parse_nameserver(self, address, expected_addresses):
+        result = self._parser.parse({"config": [
+            {"type": "nameserver", "address": address,
+             "search": "example.com"}]})
+
+        self.assertEqual(
+            [nm.NameServerService(addresses=expected_addresses,
+                                  search="example.com")], result.services)
+
 
 @ddt.ddt
 class TestNoCloudNetworkConfigV2Parser(unittest.TestCase):
@@ -463,6 +489,26 @@ class TestNoCloudNetworkConfigV2Parser(unittest.TestCase):
 
         self.assertEqual(result.services[0], expected_nameservers)
 
+    @ddt.data(
+        (None, [], None),
+        ({}, [], None),
+        ({"addresses": None, "search": None}, [], None),
+        ({"addresses": "192.0.2.53", "search": "example.com"},
+         ["192.0.2.53"], "example.com"),
+        ({"addresses": ["192.0.2.53"], "search": ["a.com", "b.com"]},
+         ["192.0.2.53"], "a.com,b.com"))
+    @ddt.unpack
+    def test_parse_nameservers(self, nameservers, expected_addresses,
+                               expected_search):
+        result = self._parser.parse({"ethernets": {"eth0": {
+            "addresses": ["192.0.2.10/24"], "nameservers": nameservers}}})
+
+        self.assertEqual(
+            [nm.NameServerService(addresses=expected_addresses,
+                                  search=expected_search)], result.services)
+        self.assertEqual(expected_addresses,
+                         result.networks[0].dns_nameservers)
+
 
 @ddt.ddt
 class TestNoCloudConfigDriveService(unittest.TestCase):
@@ -567,6 +613,43 @@ class TestNoCloudConfigDriveService(unittest.TestCase):
         }
         result = sorted(self._config_drive.get_public_keys())
         self.assertEqual(result, sorted([fake_key0, fake_key1]))
+
+    @ddt.data(
+        ('ssh-rsa AAAA0', ['ssh-rsa AAAA0']),
+        ('ssh-rsa AAAA0\nssh-rsa AAAA1\n',
+         ['ssh-rsa AAAA0', 'ssh-rsa AAAA1']),
+        ({'key0': ['ssh-rsa AAAA0', 'ssh-rsa AAAA1'], 'key1': None,
+          'key2': {'openssh-key': 'ssh-rsa AAAA2'}, 'key3': 'ssh-rsa AAAA3'},
+         ['ssh-rsa AAAA0', 'ssh-rsa AAAA1', 'ssh-rsa AAAA2',
+          'ssh-rsa AAAA3']))
+    @ddt.unpack
+    @mock.patch(MODULE_PATH + '.NoCloudConfigDriveService._get_meta_data')
+    def test_get_public_keys_text_and_map(self, public_keys, expected_keys,
+                                          mock_get_metadata):
+        mock_get_metadata.return_value = {'public-keys': public_keys}
+        self.assertEqual(expected_keys, self._config_drive.get_public_keys())
+
+    @ddt.data(('0123', '0123'), ('123456', '123456'), ('1.10', '1.10'),
+              ('1_000', '1_000'), ('yes', 'yes'), ('"0123"', '0123'),
+              ('', None), ('0', 0), ('no', False))
+    @ddt.unpack
+    @mock.patch(MODULE_PATH + '.NoCloudConfigDriveService._get_cache_data')
+    def test_get_admin_credentials_number(self, raw_value, expected_value,
+                                          mock_get_cache_data):
+        mock_get_cache_data.return_value = (
+            'instance-id: 0123\n'
+            'admin-username: %(value)s\n'
+            'admin-password: %(value)s\n' % {'value': raw_value})
+        self.assertEqual(expected_value,
+                         self._config_drive.get_admin_username())
+        self.assertEqual(expected_value,
+                         self._config_drive.get_admin_password())
+        self.assertEqual(83, self._config_drive.get_instance_id())
+
+    @mock.patch(MODULE_PATH + '.NoCloudConfigDriveService._get_cache_data')
+    def test_get_admin_credentials_number_json(self, mock_get_cache_data):
+        mock_get_cache_data.return_value = '{"admin-password": 123456}'
+        self.assertEqual('123456', self._config_drive.get_admin_password())
 
     @ddt.data(('', ('V2 network metadata is empty', None)),
               ('1', ('V2 network metadata is not a dictionary', None)),
