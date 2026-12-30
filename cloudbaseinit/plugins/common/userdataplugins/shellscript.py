@@ -15,6 +15,7 @@
 
 import os
 import tempfile
+import uuid
 
 from oslo_log import log as oslo_logging
 
@@ -33,7 +34,8 @@ class ShellScriptPlugin(base.BaseUserDataPlugin):
         super(ShellScriptPlugin, self).__init__("text/x-shellscript")
 
     def process(self, part):
-        file_name = part.get_filename()
+        # Without a name, the first line of the script defines its type
+        file_name = part.get_filename() or str(uuid.uuid4())
         target_path = os.path.join(tempfile.gettempdir(), file_name)
 
         try:

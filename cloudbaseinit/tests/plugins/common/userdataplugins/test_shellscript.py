@@ -12,12 +12,14 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import email.message
 import os
 import unittest
 import unittest.mock as mock
 
 from cloudbaseinit.plugins.common import execcmd
 from cloudbaseinit.plugins.common.userdataplugins import shellscript
+from cloudbaseinit.plugins.common import userdatautils
 from cloudbaseinit.tests import testutils
 
 
@@ -76,3 +78,18 @@ class ShellScriptPluginTests(unittest.TestCase):
 
     def test_process_exception(self):
         self._test_process(exception=True)
+
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils', mock.Mock())
+    def test_process_no_file_name(self):
+        part = email.message.Message()
+        part.set_payload("rem cmd\nexit 1001")
+        commands = []
+
+        def exec_file(path, _):
+            commands.append(userdatautils.get_command_from_path(path))
+            return 1001
+
+        with mock.patch('cloudbaseinit.plugins.common.fileexecutils.'
+                        'exec_file', side_effect=exec_file):
+            self.assertEqual(1001, self._shellscript.process(part))
+        self.assertIsInstance(commands[0], execcmd.Shell)

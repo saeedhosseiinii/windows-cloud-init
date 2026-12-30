@@ -27,6 +27,7 @@ CONF = cloudbaseinit_conf.CONF
 class TestInitManager(unittest.TestCase):
 
     def setUp(self):
+        self.addCleanup(setattr, sys, 'platform', sys.platform)
         self._win32com_mock = mock.MagicMock()
         self._comtypes_mock = mock.MagicMock()
         self._pywintypes_mock = mock.MagicMock()
