@@ -12,11 +12,14 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import json
 import re
 
 import netaddr
 from oslo_log import log as oslo_logging
 
+from cloudbaseinit import conf as cloudbaseinit_conf
+from cloudbaseinit import constant
 from cloudbaseinit import exception
 from cloudbaseinit.models import network as network_model
 from cloudbaseinit.osutils import factory as osutils_factory
@@ -24,7 +27,10 @@ from cloudbaseinit.plugins.common import base as plugin_base
 from cloudbaseinit.utils import network
 
 
+CONF = cloudbaseinit_conf.CONF
 LOG = oslo_logging.getLogger(__name__)
+
+APPLIED_CONFIG_NAME = "NetworkConfig"
 
 # Mandatory network details are marked with True. And
 # if the key is a tuple, then at least one field must exist.
@@ -270,6 +276,14 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         return (ipv4_nameservers, ipv6_nameservers)
 
     @staticmethod
+    def _get_default_gateway(net, ip_version):
+        for route in net.routes:
+            route_network = netaddr.IPNetwork(route.network_cidr)
+            if (route_network.prefixlen == 0 and
+                    route_network.version == ip_version):
+                return route.gateway
+
+    @staticmethod
     def _process_networks(osutils, network_details):
         reboot_required = False
         ipv4_ns, ipv6_ns = NetworkConfigPlugin._get_default_dns_nameservers(
@@ -280,16 +294,9 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         for net in network_details.networks:
             ip_address, prefix_len = net.address_cidr.split("/")
 
-            gateway = None
-            is_ipv6 = netaddr.valid_ipv6(ip_address)
-            expected_version = 6 if is_ipv6 else 4
-            default_gw_route = [
-                r for r in net.routes if
-                netaddr.IPNetwork(r.network_cidr).prefixlen == 0 and
-                netaddr.IPNetwork(r.network_cidr).version ==
-                expected_version]
-            if default_gw_route:
-                gateway = default_gw_route[0].gateway
+            expected_version = 6 if netaddr.valid_ipv6(ip_address) else 4
+            gateway = NetworkConfigPlugin._get_default_gateway(
+                net, expected_version)
 
             # The first address of a link and IP version replaces the existing
             # configuration, the other ones are added to it.
@@ -307,12 +314,8 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 gateway = None
             gateways[gateway_key] = current_gateway or gateway
 
-            nameservers = net.dns_nameservers
-            if not nameservers:
-                if netaddr.valid_ipv6(ip_address):
-                    nameservers = ipv6_ns
-                else:
-                    nameservers = ipv4_ns
+            nameservers = net.dns_nameservers or (
+                ipv6_ns if expected_version == 6 else ipv4_ns)
 
             LOG.info(
                 "Setting static IP configuration on network adapter "
@@ -340,7 +343,156 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
 
         return plugin_base.PLUGIN_EXECUTION_DONE, reboot_required
 
+    @staticmethod
+    def _add_to_config(config, adapter, address, gateway, nameservers):
+        """Add an address to a config, see `_get_config`"""
+        adapter_config = config.setdefault(
+            adapter, {"ipv4": None, "ipv6": None, "dns": []})
+        family = "ipv6" if netaddr.valid_ipv6(address.split("/")[0]) \
+            else "ipv4"
+        family_config = adapter_config[family] or {
+            "addresses": [], "gateway": None}
+        family_config["addresses"].append(address)
+        family_config["gateway"] = family_config["gateway"] or gateway
+        adapter_config[family] = family_config
+        for nameserver in nameservers:
+            if nameserver not in adapter_config["dns"]:
+                adapter_config["dns"].append(nameserver)
+
+    def _get_config(self, service):
+        """Get the static configuration of every adapter in the metadata.
+
+        The keys are the MAC addresses, or the names of the adapters without
+        a MAC address in the metadata. Return None if there is no network
+        metadata, or if it has links that can not be updated.
+        """
+        config = {}
+        details = service.get_network_details_v2()
+        if details:
+            if any(link.type != network_model.LINK_TYPE_PHYSICAL
+                   for link in details.links):
+                LOG.warning("Updating the configuration of network teams and "
+                            "VLANs is not supported")
+                return None
+
+            adapters = {link.name: (link.mac_address or link.name).lower()
+                        for link in details.links}
+            default_nameservers = dict(
+                zip((4, 6), self._get_default_dns_nameservers(details)))
+            for net in details.networks:
+                version = netaddr.IPNetwork(net.address_cidr).version
+                self._add_to_config(
+                    config, adapters.get(net.link, net.link.lower()),
+                    net.address_cidr,
+                    self._get_default_gateway(net, version),
+                    net.dns_nameservers or default_nameservers[version])
+            return config
+
+        details = service.get_network_details()
+        if not details:
+            return None
+
+        osutils = osutils_factory.get_os_utils()
+        for nic in _preprocess_nics(details, osutils.get_network_adapters()):
+            for address, netmask, gateway in (
+                    (nic.address, nic.netmask, nic.gateway),
+                    (nic.address6, nic.netmask6, nic.gateway6)):
+                if nic.mac and address and netmask:
+                    prefix_len = netaddr.IPNetwork(
+                        "%s/%s" % (address, netmask)).prefixlen
+                    self._add_to_config(
+                        config, nic.mac.lower(),
+                        "%s/%s" % (address, prefix_len), gateway,
+                        nic.dnsnameservers or [])
+        return config
+
+    @staticmethod
+    def _save_applied_config(osutils, instance_id, config):
+        osutils.set_config_value(APPLIED_CONFIG_NAME, json.dumps(config),
+                                 instance_id)
+
+    @staticmethod
+    def _update_adapter(osutils, adapter, config, applied_config):
+        names = [name for name, mac in osutils.get_network_adapters()
+                 if adapter in ((name or "").lower(), mac.lower())]
+        if not names:
+            raise exception.ItemNotFoundException(
+                'Network adapter "%s" not found' % adapter)
+
+        LOG.info("Updating network adapter \"%(name)s\": %(config)s",
+                 {"name": names[0], "config": config})
+        for family in ("ipv4", "ipv6"):
+            family_config = config[family]
+            applied = applied_config[family] or {
+                "addresses": [], "gateway": None}
+            if family_config and family_config != applied:
+                osutils.update_static_network_config(
+                    names[0], family_config["addresses"],
+                    family_config["gateway"], applied["addresses"],
+                    applied["gateway"])
+        if config["dns"] and config["dns"] != applied_config["dns"]:
+            osutils.set_dns_nameservers(names[0], config["dns"])
+
+    def is_update_enabled(self):
+        return (CONF.network_config_update ==
+                constant.NETWORK_CONFIG_UPDATE_ON_CHANGE)
+
+    def update(self, service, shared_data):
+        config = self._get_config(service)
+        if config is None:
+            return False
+
+        osutils = osutils_factory.get_os_utils()
+        instance_id = service.get_instance_id()
+        saved_config = osutils.get_config_value(
+            APPLIED_CONFIG_NAME, instance_id)
+        if not saved_config:
+            # The option was enabled after the first boot. What the user
+            # changed since then is unknown, so only the next change counts.
+            LOG.info("No applied network configuration was saved, using the "
+                     "current metadata as the starting point")
+            self._save_applied_config(osutils, instance_id, config)
+            return False
+
+        applied_config = json.loads(saved_config)
+        failed_adapters = []
+        for adapter, adapter_config in config.items():
+            applied = applied_config.get(
+                adapter, {"ipv4": None, "ipv6": None, "dns": []})
+            # What is not in the metadata any more is left as it is
+            adapter_config = {key: value or applied[key]
+                              for key, value in adapter_config.items()}
+            if adapter_config == applied:
+                continue
+            try:
+                self._update_adapter(
+                    osutils, adapter, adapter_config, applied)
+            except Exception as ex:
+                LOG.exception(ex)
+                failed_adapters.append(adapter)
+            else:
+                applied_config[adapter] = adapter_config
+                self._save_applied_config(
+                    osutils, instance_id, applied_config)
+
+        if failed_adapters:
+            raise exception.CloudbaseInitException(
+                "The network configuration of these adapters could not be "
+                "updated, it is tried again on the next boot: %s" %
+                ", ".join(failed_adapters))
+        return False
+
     def execute(self, service, shared_data):
+        result = self._execute(service)
+        if self.is_update_enabled() and service.get_instance_id():
+            config = self._get_config(service)
+            if config is not None:
+                self._save_applied_config(
+                    osutils_factory.get_os_utils(), service.get_instance_id(),
+                    config)
+        return result
+
+    def _execute(self, service):
         network_details = service.get_network_details_v2()
         if network_details:
             return self._process_network_details_v2(network_details)

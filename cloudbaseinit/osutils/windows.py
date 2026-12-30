@@ -52,6 +52,9 @@ LOG = oslo_logging.getLogger(__name__)
 
 AF_INET = 2
 AF_INET6 = 23
+ADDRESS_STATE_TENTATIVE = 1
+ADDRESS_STATE_DUPLICATE = 2
+DUPLICATE_ADDRESS_DETECTION_SECONDS = 10
 UNICAST = 1
 MANUAL = 1
 PREFERRED_ADDR = 4
@@ -1136,6 +1139,154 @@ class WindowsUtils(base.BaseOSUtils):
         else:
             return self._set_static_network_config_legacy(
                 name, address, netmask, gateway, dnsnameservers)
+
+    @staticmethod
+    def _add_static_address(conn, name, family, ip_network):
+        """Add an address, return False if the adapter already has it."""
+        ip_address = str(ip_network.ip)
+        query = {"AddressFamily": family, "InterfaceAlias": name,
+                 "IPAddress": ip_address}
+
+        for existing_address in conn.MSFT_NetIPAddress(**query):
+            if existing_address.PrefixLength == ip_network.prefixlen:
+                return False
+            existing_address.Delete_()
+
+        LOG.debug("Adding IP address \"%(ip)s\" to adapter \"%(name)s\"",
+                  {"ip": ip_network, "name": name})
+        conn.MSFT_NetIPAddress.create(
+            PrefixLength=ip_network.prefixlen, **query)
+
+        for _ in range(DUPLICATE_ADDRESS_DETECTION_SECONDS):
+            addresses = conn.MSFT_NetIPAddress(**query)
+            states = [address.AddressState for address in addresses]
+            if ADDRESS_STATE_DUPLICATE in states:
+                for address in addresses:
+                    address.Delete_()
+                raise exception.CloudbaseInitException(
+                    'The IP address "%s" is already in use on the network' %
+                    ip_address)
+            if states and ADDRESS_STATE_TENTATIVE not in states:
+                break
+            time.sleep(1)
+        return True
+
+    @staticmethod
+    def _remove_static_addresses(conn, name, family, ip_networks):
+        ip_addresses = [str(ip_network.ip) for ip_network in ip_networks]
+        for address in conn.MSFT_NetIPAddress(
+                AddressFamily=family, InterfaceAlias=name):
+            if address.IPAddress in ip_addresses:
+                LOG.debug("Removing IP address \"%(ip)s\" from adapter "
+                          "\"%(name)s\"",
+                          {"ip": address.IPAddress, "name": name})
+                address.Delete_()
+
+    @staticmethod
+    def _add_default_gateway(conn, name, family, gateway, ip_networks):
+        """Add a default route, if the adapter does not have it."""
+        default_route = u"::/0" if family == AF_INET6 else u"0.0.0.0/0"
+        routes = conn.MSFT_NetRoute(
+            AddressFamily=family, InterfaceAlias=name,
+            DestinationPrefix=default_route)
+        if gateway in [route.NextHop for route in routes]:
+            return
+
+        gateway_ip = netaddr.IPAddress(gateway)
+        if (any(gateway_ip in ip_network for ip_network in ip_networks) or
+                (gateway_ip.version == 6 and gateway_ip.is_link_local())):
+            conn.MSFT_NetRoute.create(
+                AddressFamily=family, InterfaceAlias=name,
+                DestinationPrefix=default_route, NextHop=gateway)
+        else:
+            WindowsUtils._add_off_subnet_gateway(conn, name, family, gateway)
+
+    @staticmethod
+    def _remove_gateway(conn, name, family, gateway):
+        default_route = u"::/0" if family == AF_INET6 else u"0.0.0.0/0"
+        host_route = str(netaddr.IPNetwork(gateway))
+        for route in conn.MSFT_NetRoute(
+                AddressFamily=family, InterfaceAlias=name):
+            if ((route.DestinationPrefix == default_route and
+                    route.NextHop == gateway) or
+                    route.DestinationPrefix == host_route):
+                LOG.debug("Removing route \"%(route)s\" of gateway "
+                          "\"%(gateway)s\" from adapter \"%(name)s\"",
+                          {"route": route.DestinationPrefix,
+                           "gateway": gateway, "name": name})
+                route.Delete_()
+
+    @staticmethod
+    def _restore_static_network_config(conn, name, family, new_networks,
+                                       new_gateway, old_networks,
+                                       old_gateway):
+        LOG.warning("Restoring the previous network configuration of adapter "
+                    "\"%s\"", name)
+        try:
+            if new_gateway and new_gateway != old_gateway:
+                WindowsUtils._remove_gateway(conn, name, family, new_gateway)
+            WindowsUtils._remove_static_addresses(
+                conn, name, family, new_networks)
+            for ip_network in old_networks:
+                WindowsUtils._add_static_address(
+                    conn, name, family, ip_network)
+            if old_gateway:
+                WindowsUtils._add_default_gateway(
+                    conn, name, family, old_gateway, old_networks)
+        except Exception as ex:
+            LOG.exception(ex)
+
+    def update_static_network_config(self, name, addresses, gateway,
+                                     old_addresses, old_gateway):
+        """Replace the addresses and the gateway of one IP version.
+
+        Only the old addresses and the old gateway are removed, anything else
+        on the adapter was not set by Cloudbase-Init. They are removed at the
+        end, so the adapter keeps them if the new ones can not be set.
+
+        :param addresses: The addresses to set, in CIDR format.
+        :param old_addresses: The addresses that were set before.
+        """
+        if not self.check_os_version(6, 2):
+            raise exception.CloudbaseInitException(
+                'Updating the network configuration requires Windows 8 / '
+                'Windows Server 2012 or above')
+
+        networks = [netaddr.IPNetwork(address) for address in addresses]
+        old_networks = [netaddr.IPNetwork(address)
+                        for address in old_addresses]
+        family = AF_INET6 if networks[0].version == 6 else AF_INET
+
+        self._fix_network_adapter_dhcp(name, False, family)
+        conn = wmi.WMI(moniker='//./root/standardcimv2')
+
+        new_networks = []
+        new_gateway = None
+        try:
+            for ip_network in networks:
+                if self._add_static_address(conn, name, family, ip_network):
+                    new_networks.append(ip_network)
+            if gateway:
+                new_gateway = gateway
+                self._add_default_gateway(
+                    conn, name, family, gateway, networks)
+        except Exception:
+            self._restore_static_network_config(
+                conn, name, family, new_networks, new_gateway, old_networks,
+                old_gateway)
+            raise
+
+        if old_gateway and old_gateway != gateway:
+            self._remove_gateway(conn, name, family, old_gateway)
+
+        ip_addresses = [ip_network.ip for ip_network in networks]
+        self._remove_static_addresses(
+            conn, name, family,
+            [ip_network for ip_network in old_networks
+             if ip_network.ip not in ip_addresses])
+
+    def set_dns_nameservers(self, name, dnsnameservers):
+        self._set_interface_dns(name, dnsnameservers)
 
     def _get_network_team_manager(self):
         if self._network_team_manager:

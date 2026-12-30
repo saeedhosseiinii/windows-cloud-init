@@ -72,7 +72,17 @@ class InitManager(object):
                       plugin_name)
             execute_plugin = True
 
-        if not execute_plugin:
+        if not execute_plugin and plugin.is_update_enabled():
+            LOG.debug('Checking the updates of plugin \'%s\'', plugin_name)
+            try:
+                reboot_required = plugin.update(service, shared_data)
+            except Exception as ex:
+                LOG.error('The update of plugin \'%(plugin_name)s\' failed '
+                          'with error \'%(ex)s\'',
+                          {'plugin_name': plugin_name, 'ex': ex})
+                LOG.exception(ex)
+                success = False
+        elif not execute_plugin:
             LOG.debug('Plugin \'%s\' execution already done, skipping',
                       plugin_name)
         else:
