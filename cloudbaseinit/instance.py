@@ -21,6 +21,7 @@ from oslo_log import log as oslo_logging
 
 from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit import constant
+from cloudbaseinit.metadata.services import base as services_base
 
 CONF = cloudbaseinit_conf.CONF
 LOG = oslo_logging.getLogger(__name__)
@@ -35,7 +36,10 @@ def _get_fingerprint(service, salt):
     The hash is slow and salted, because the data can contain a password and
     the registry can be read by all the users.
     """
-    user_data = service.get_user_data() or b""
+    try:
+        user_data = service.get_user_data() or b""
+    except services_base.NotExistingMetadataException:
+        user_data = b""
     if isinstance(user_data, str):
         user_data = user_data.encode()
     metadata = json.dumps(
@@ -61,6 +65,7 @@ def get_instance_id(osutils, service):
     if (CONF.network_config_update !=
             constant.NETWORK_CONFIG_UPDATE_ON_CHANGE or not metadata_id):
         return metadata_id
+    metadata_id = str(metadata_id)
 
     saved_instance = osutils.get_config_value(INSTANCE_CONFIG_NAME)
     saved_instance = json.loads(saved_instance) if saved_instance else {}

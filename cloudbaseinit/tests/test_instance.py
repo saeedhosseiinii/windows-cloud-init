@@ -18,6 +18,7 @@ import unittest.mock as mock
 
 from cloudbaseinit import init
 from cloudbaseinit import instance
+from cloudbaseinit.metadata.services import base as services_base
 from cloudbaseinit.plugins.common import base
 from cloudbaseinit.tests import testutils
 
@@ -184,3 +185,16 @@ class TestInstance(unittest.TestCase):
         with testutils.LogSnatcher("cloudbaseinit.instance"):
             instance.reset(self._osutils)
         self.assertEqual(self.ALL, self._boot("id1"))
+
+    def test_no_user_data(self):
+        service = self._get_service("id1")
+        service.get_user_data.side_effect = (
+            services_base.NotExistingMetadataException)
+        with testutils.LogSnatcher("cloudbaseinit.instance"):
+            self.assertEqual(
+                "id1", instance.get_instance_id(self._osutils, service))
+
+    def test_numeric_instance_id(self):
+        self.assertEqual("100", self._get_id(100))
+        self.assertEqual("100", self._get_id(100))
+        self.assertEqual("100", self._get_id(101))

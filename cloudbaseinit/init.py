@@ -227,10 +227,9 @@ class InitManager(object):
                 LOG.info("Reporting provisioning started")
                 service.provisioning_started()
 
-            instance_id = instance.get_instance_id(osutils, service)
-            LOG.debug('Instance id: %s', instance_id)
-
             try:
+                instance_id = instance.get_instance_id(osutils, service)
+                LOG.debug('Instance id: %s', instance_id)
                 stage_success, reboot_required = self._handle_plugins_stage(
                     osutils, service, instance_id,
                     plugins_base.PLUGIN_STAGE_MAIN)
