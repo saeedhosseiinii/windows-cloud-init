@@ -22,6 +22,7 @@ from cloudbaseinit import exception
 from cloudbaseinit.metadata.services import nocloudservice
 from cloudbaseinit.models import network as network_model
 from cloudbaseinit.plugins.common import base as plugin_base
+from cloudbaseinit.plugins.common import constants
 from cloudbaseinit.plugins.common import networkconfig
 from cloudbaseinit.tests import testutils
 from cloudbaseinit.utils import serialization
@@ -816,6 +817,7 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
             ("Ethernet", self.MAC.upper()), ("Ethernet 2", self.MAC2.upper()),
             (None, "52:54:00:00:00:99")]
         self._osutils.set_static_network_config.return_value = False
+        self._osutils.is_dhcp_enabled.return_value = False
 
         patcher = mock.patch("cloudbaseinit.osutils.factory.get_os_utils",
                              return_value=self._osutils)
@@ -829,7 +831,7 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
 
         self._plugin = networkconfig.NetworkConfigPlugin()
 
-    def _get_service(self, *adapters, instance_id=INSTANCE_ID, extra=()):
+    def _get_service(self, *adapters, extra=()):
         """Create a service with (MAC, addresses, gateways, DNS) adapters"""
         links, networks = [], []
         for index, (mac, addresses, gateways, nameservers) in enumerate(
@@ -852,32 +854,36 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
         links.extend(extra)
 
         service = mock.Mock()
-        service.get_instance_id.return_value = instance_id
         service.get_network_details_v2.return_value = (
             network_model.NetworkDetailsV2(
                 links=links, networks=networks, services=[]))
         return service
 
-    def _update(self, *adapters, **kwargs):
+    def _get_shared_data(self, instance_id=INSTANCE_ID):
+        return {constants.SHARED_DATA_INSTANCE_ID: instance_id}
+
+    def _update(self, *adapters, instance_id=INSTANCE_ID, **kwargs):
         self._osutils.update_static_network_config.reset_mock()
         self._osutils.set_dns_nameservers.reset_mock()
         with testutils.LogSnatcher(
                 'cloudbaseinit.plugins.common.networkconfig') as snatcher:
             self.assertFalse(
                 self._plugin.update(self._get_service(*adapters, **kwargs),
-                                    {}))
+                                    self._get_shared_data(instance_id)))
         return snatcher.output
 
-    def _assert_updated(self, *addresses, dns=()):
+    def _assert_updated(self, *addresses, dns=(), restore_dhcp=False):
         self.assertEqual(
-            [mock.call(*args) for args in addresses],
+            [mock.call(*args, restore_dhcp=restore_dhcp)
+             for args in addresses],
             self._osutils.update_static_network_config.call_args_list)
         self.assertEqual(
             [mock.call(*args) for args in dns],
             self._osutils.set_dns_nameservers.call_args_list)
 
-    def _execute(self, *adapters, **kwargs):
-        self._plugin.execute(self._get_service(*adapters, **kwargs), {})
+    def _execute(self, *adapters, instance_id=INSTANCE_ID):
+        self._plugin.execute(self._get_service(*adapters),
+                             self._get_shared_data(instance_id))
 
     def test_is_update_enabled(self):
         self.assertTrue(self._plugin.is_update_enabled())
@@ -910,7 +916,7 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
         self._update(adapter)
         self._assert_updated(
             ("Ethernet", ["198.51.100.10/24"], "198.51.100.1",
-             ["192.0.2.10/24"], "192.0.2.1"))
+             ["192.0.2.10/24"], ["192.0.2.1"]))
 
         self._update(adapter)
         self._assert_updated()
@@ -921,14 +927,14 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
                       ["192.0.2.1"], []))
         self._assert_updated(
             ("Ethernet", ["192.0.2.10/24", "192.0.2.11/24"], "192.0.2.1",
-             ["192.0.2.10/24"], "192.0.2.1"))
+             ["192.0.2.10/24"], ["192.0.2.1"]))
 
     def test_update_gateway(self):
         self._execute((self.MAC, ["192.0.2.10/24"], ["192.0.2.1"], []))
         self._update((self.MAC, ["192.0.2.10/24"], ["192.0.2.254"], []))
         self._assert_updated(
             ("Ethernet", ["192.0.2.10/24"], "192.0.2.254",
-             ["192.0.2.10/24"], "192.0.2.1"))
+             ["192.0.2.10/24"], ["192.0.2.1"]))
 
     def test_update_dns(self):
         self._execute((self.MAC, ["192.0.2.10/24"], [], ["192.0.2.53"]))
@@ -942,7 +948,7 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
                       ["192.0.2.1", "2001:db8:1::1"], []))
         self._assert_updated(
             ("Ethernet", ["2001:db8:1::10/64"], "2001:db8:1::1",
-             ["2001:db8::10/64"], "2001:db8::1"))
+             ["2001:db8::10/64"], ["2001:db8::1"]))
 
     def test_update_missing_family_and_dns(self):
         adapter = (self.MAC, ["192.0.2.10/24", "2001:db8::10/64"],
@@ -957,7 +963,7 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
                       ["192.0.2.1", "2001:db8::1"], ["192.0.2.53"]))
         self._assert_updated(
             ("Ethernet", ["2001:db8::20/64"], "2001:db8::1",
-             ["2001:db8::10/64"], "2001:db8::1"))
+             ["2001:db8::10/64"], ["2001:db8::1"]))
 
     def test_update_no_saved_config(self):
         adapter = (self.MAC, ["192.0.2.10/24"], ["192.0.2.1"], [])
@@ -968,7 +974,7 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
         self._update((self.MAC, ["192.0.2.11/24"], ["192.0.2.1"], []))
         self._assert_updated(
             ("Ethernet", ["192.0.2.11/24"], "192.0.2.1",
-             ["192.0.2.10/24"], "192.0.2.1"))
+             ["192.0.2.10/24"], ["192.0.2.1"]))
 
     def test_update_state_of_other_instance(self):
         self._execute((self.MAC, ["192.0.2.10/24"], [], []))
@@ -982,7 +988,7 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
         self._update(first, (self.MAC2, ["198.51.100.10/24"], [],
                              ["192.0.2.53"]))
         self._assert_updated(
-            ("Ethernet 2", ["198.51.100.10/24"], None, [], None),
+            ("Ethernet 2", ["198.51.100.10/24"], None, [], []),
             dns=[("Ethernet 2", ["192.0.2.53"])])
 
     def test_update_failed_adapter_is_retried(self):
@@ -990,9 +996,9 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
                       (self.MAC2, ["198.51.100.10/24"], [], []))
         adapters = [(self.MAC, ["192.0.2.11/24"], [], []),
                     (self.MAC2, ["198.51.100.11/24"], [], [])]
-        first = ("Ethernet", ["192.0.2.11/24"], None, ["192.0.2.10/24"], None)
+        first = ("Ethernet", ["192.0.2.11/24"], None, ["192.0.2.10/24"], [])
         second = ("Ethernet 2", ["198.51.100.11/24"], None,
-                  ["198.51.100.10/24"], None)
+                  ["198.51.100.10/24"], [])
 
         self._osutils.update_static_network_config.side_effect = [
             Exception("fake"), None]
@@ -1003,14 +1009,28 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
 
         self._osutils.update_static_network_config.side_effect = None
         self._update(*adapters)
-        self._assert_updated(first)
+        self._assert_updated(
+            ("Ethernet", ["192.0.2.11/24"], None,
+             ["192.0.2.10/24", "192.0.2.11/24"], []))
+        self._update(*adapters)
+        self._assert_updated()
 
-    def test_update_adapter_not_found(self):
+    def test_update_adapter_appears_later(self):
         first = (self.MAC, ["192.0.2.10/24"], [], [])
-        self._execute(first)
-        with self.assertRaises(exception.CloudbaseInitException):
-            self._update(first, ("52:54:00:00:00:03", ["192.0.2.12/24"], [],
-                                 []))
+        second = (self.MAC2, ["198.51.100.10/24"], [], [])
+        adapters = self._osutils.get_network_adapters.return_value
+        self._osutils.get_network_adapters.return_value = adapters[:1]
+
+        self._execute(first, second)
+        output = self._update(first, second)
+        self._assert_updated()
+        self.assertIn("not found", output[0])
+
+        self._osutils.get_network_adapters.return_value = adapters
+        self._update(first, second)
+        self._assert_updated(
+            ("Ethernet 2", ["198.51.100.10/24"], None, [], []))
+        self._update(first, second)
         self._assert_updated()
 
     def test_update_teams_not_supported(self):
@@ -1024,17 +1044,99 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
         self._assert_updated()
         self.assertIn("not supported", output[0])
 
-    def test_update_no_network_details(self):
+    def test_update_static_after_no_network_details(self):
         service = mock.Mock()
         service.get_network_details_v2.return_value = None
         service.get_network_details.return_value = None
-        self.assertFalse(self._plugin.update(service, {}))
-        self.assertEqual({}, self._registry)
+        self._plugin.execute(service, self._get_shared_data())
+        self.assertFalse(
+            self._plugin.update(service, self._get_shared_data()))
+        self._assert_updated()
+
+        self._update((self.MAC, ["192.0.2.10/24"], ["192.0.2.1"], []))
+        self._assert_updated(
+            ("Ethernet", ["192.0.2.10/24"], "192.0.2.1", [], []))
+
+    def test_update_text_form(self):
+        self._execute((self.MAC, ["2001:db8::10/64"], ["2001:db8::1"], []))
+        self._update(
+            (self.MAC, ["2001:DB8:0::10/64"], ["2001:DB8:0::1"], []))
+        self._assert_updated()
+
+    def test_update_after_partial_update(self):
+        self._execute((self.MAC, ["192.0.2.10/24"], ["192.0.2.1"], []))
+        self._osutils.set_dns_nameservers.side_effect = Exception("fake")
+        with self.assertRaises(exception.CloudbaseInitException):
+            self._update((self.MAC, ["198.51.100.10/24"], ["198.51.100.1"],
+                          ["192.0.2.53"]))
+
+        self._osutils.set_dns_nameservers.side_effect = None
+        adapter = (self.MAC, ["192.0.2.12/24"], ["192.0.2.1"], [])
+        self._update(adapter)
+        self._assert_updated(
+            ("Ethernet", ["192.0.2.12/24"], "192.0.2.1",
+             ["192.0.2.10/24", "198.51.100.10/24"],
+             ["192.0.2.1", "198.51.100.1"]))
+        self._update(adapter)
+        self._assert_updated()
+
+    def test_update_reverted_after_partial_update(self):
+        first = (self.MAC, ["192.0.2.10/24"], ["192.0.2.1"], [])
+        self._execute(first)
+        self._osutils.set_dns_nameservers.side_effect = Exception("fake")
+        with self.assertRaises(exception.CloudbaseInitException):
+            self._update((self.MAC, ["192.0.2.11/24"], ["192.0.2.1"],
+                          ["192.0.2.53"]))
+
+        self._update(first)
+        self._assert_updated(
+            ("Ethernet", ["192.0.2.10/24"], "192.0.2.1",
+             ["192.0.2.10/24", "192.0.2.11/24"],
+             ["192.0.2.1", "192.0.2.1"]))
+
+    def test_update_dhcp_restored_after_interruption(self):
+        self._execute((self.MAC, [], [], []))
+        self._osutils.is_dhcp_enabled.side_effect = (
+            lambda name, ip_version: ip_version == 4)
+        self._osutils.update_static_network_config.side_effect = SystemExit
+        adapter = (self.MAC, ["192.0.2.10/24"], [], [])
+        self.assertRaises(SystemExit, self._update, adapter)
+
+        # DHCP was already disabled when the update was interrupted
+        self._osutils.is_dhcp_enabled.side_effect = None
+        self._osutils.update_static_network_config.side_effect = None
+        self._update(adapter)
+        self._assert_updated(
+            ("Ethernet", ["192.0.2.10/24"], None, ["192.0.2.10/24"], []),
+            restore_dhcp=True)
+
+    def test_update_missing_family_after_partial_update(self):
+        first = (self.MAC, ["192.0.2.10/24"], [], [])
+        self._execute(first)
+        self._osutils.set_dns_nameservers.side_effect = Exception("fake")
+        with self.assertRaises(exception.CloudbaseInitException):
+            self._update((self.MAC, ["192.0.2.10/24", "2001:db8::10/64"],
+                          ["2001:db8::1"], ["192.0.2.53"]))
+
+        self._osutils.set_dns_nameservers.side_effect = None
+        self._update(first)
+        self._assert_updated(
+            ("Ethernet", [], None, ["2001:db8::10/64"], ["2001:db8::1"]))
+        self._update(first)
+        self._assert_updated()
+
+    def test_execute_save_fails(self):
+        self._osutils.set_config_value.side_effect = Exception("fake")
+        with testutils.LogSnatcher(
+                'cloudbaseinit.plugins.common.networkconfig'):
+            result = self._plugin.execute(
+                self._get_service((self.MAC, ["192.0.2.10/24"], [], [])),
+                self._get_shared_data())
+        self.assertEqual((plugin_base.PLUGIN_EXECUTION_DONE, False), result)
 
     def test_update_network_details_v1(self):
         def get_service(address, address6):
             service = mock.Mock()
-            service.get_instance_id.return_value = self.INSTANCE_ID
             service.get_network_details_v2.return_value = None
             service.get_network_details.return_value = [
                 network_model.NetworkDetails(
@@ -1045,11 +1147,14 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
 
         self._osutils.get_network_adapters.return_value = [
             ("Ethernet", self.MAC.upper())]
-        self._plugin.execute(get_service("192.0.2.10", "2001:db8::10"), {})
-        self._plugin.update(get_service("192.0.2.10", "2001:db8::10"), {})
+        self._plugin.execute(get_service("192.0.2.10", "2001:db8::10"),
+                             self._get_shared_data())
+        self._plugin.update(get_service("192.0.2.10", "2001:db8::10"),
+                            self._get_shared_data())
         self._assert_updated()
 
-        self._plugin.update(get_service("192.0.2.11", "2001:db8::10"), {})
+        self._plugin.update(get_service("192.0.2.11", "2001:db8::10"),
+                            self._get_shared_data())
         self._assert_updated(
             ("Ethernet", ["192.0.2.11/24"], "192.0.2.1",
-             ["192.0.2.10/24"], "192.0.2.1"))
+             ["192.0.2.10/24"], ["192.0.2.1"]))

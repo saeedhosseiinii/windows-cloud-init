@@ -36,6 +36,16 @@ default. The plugins in this list need to be safe to repeat:
     [DEFAULT]
     plugins_per_boot = cloudbaseinit.plugins.common.sethostname.SetHostNamePlugin
 
+To execute all the plugins again on the next start of the service, remove the
+saved status. It has to be run as an administrator, with the path of the
+installation:
+
+.. code-block:: none
+
+    cloudbase-init.exe --config-file "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf" --reset
+
+This also sets the user password and executes the scripts again.
+
 Just before the **MAIN** stage, the metadata service can report to the
 cloud service that the provision started. After the **MAIN** stage ended,
 the metadata service can report to the cloud service that the provisioning completed
@@ -44,6 +54,38 @@ successfully or failed.
 
 ----
 
+
+.. _provided_settings:
+
+Changing only the provided settings
+-----------------------------------
+
+Some plugins have a default for what the metadata does not provide. Set this
+option to leave such settings as they are in the image, as cloud-init does with
+passwords:
+
+.. code-block:: ini
+
+    [DEFAULT]
+    change_only_provided_settings = true
+
+==============================  =======================  =======================
+Not provided                    Default (*false*)        With *true*
+==============================  =======================  =======================
+Password                        A random one is set      The password is kept
+User name, password and keys    `username` is created    No user is created or
+                                or changed               changed
+WinRM listeners                 An HTTPS listener is     WinRM is not changed
+                                created
+==============================  =======================  =======================
+
+A new user still gets a random password if none is provided. The host name, the
+public keys and the network configuration are never changed if they are not
+provided. The clock service and the size of the volumes do not depend on the
+metadata, use `ntp_enable_service` and the list of plugins for them.
+
+Do not enable it for images with a well-known password: every instance would
+keep it.
 
 Configuring selected plugins
 ----------------------------
@@ -135,10 +177,15 @@ the user will be forced to change the password only if the password is a
 clear text password, coming from the metadata. The last option is "no",
 when the user is never forced to change the password.
 
+If the metadata source can not receive the generated password, nobody knows it.
+With `change_only_provided_settings` the password of an existing user is not
+changed when no password is provided, see :ref:`provided_settings`.
+
 Config options:
 
     * username (string: "Admin")
     * inject_user_password (bool: True)
+    * change_only_provided_settings (bool: False)
     * first_logon_behaviour (string: "clear_text_injected_only")
     * user_password_length (int: 20)
 
@@ -188,11 +235,21 @@ that was applied before, and only the difference is applied:
       the current metadata is the starting point: nothing is applied until the
       next change.
     * NIC teams and VLANs are not updated.
+    * An address that moves from one adapter to another one can need two boots.
+      Two adapters can not exchange their addresses.
     * Requires Windows 8 / Windows Server 2012 or above.
 
-If the metadata source changes the instance id together with the network
-configuration, as Proxmox VE does by default, all the plugins are executed
-again, whatever the value of this option is.
+Some metadata sources change the instance id together with the network
+configuration. Proxmox VE does it by default, because its instance id is a hash
+of the user data and the network configuration. A new instance id normally
+executes all the plugins again. With `on_change`, only the network
+configuration is applied if nothing else changed: the user data, the host name,
+the user name, the password, the public keys and the UUID of the machine
+(SMBIOS). If any of them changed, all the plugins are executed again.
+After the option is enabled, Cloudbase-Init has to run once before the network
+configuration changes. If the option is disabled later, all the plugins can be
+executed again. With `once`, a change that is reverted later is not applied on Proxmox VE,
+because the plugins were already executed for that instance id.
 
 Notes:
 

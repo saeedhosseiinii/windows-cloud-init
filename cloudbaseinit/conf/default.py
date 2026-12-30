@@ -144,6 +144,15 @@ class GlobalOptions(conf_base.Options):
                 help='Set the password provided in the configuration. '
                      'If False or no password is provided, a random one '
                      'will be set'),
+            cfg.BoolOpt(
+                'change_only_provided_settings', default=False,
+                help='Do not change what the metadata does not provide. '
+                     'Without a password, an existing user keeps its own one. '
+                     'Without a user name, a password and public keys, no '
+                     'user is created or changed. Without WinRM listeners, '
+                     'WinRM is not configured. Do not enable it for images '
+                     'with a well-known password, every instance would keep '
+                     'it'),
             cfg.StrOpt(
                 'first_logon_behaviour',
                 default=constant.CLEAR_TEXT_INJECTED_ONLY,
@@ -211,6 +220,13 @@ class GlobalOptions(conf_base.Options):
                      'to be executed on every boot, even if a previous '
                      'execution was successful. '
                      'This list should be a subset of the enabled plugins'),
+            cfg.BoolOpt(
+                'retry_interrupted_scripts', default=False,
+                help='If a script is interrupted by a shutdown of the '
+                     'system or by the stop of the service, execute the '
+                     'local scripts or the user data once more on the next '
+                     'boot. The scripts that already ended are executed '
+                     'again too, so all of them need to be safe to repeat'),
             cfg.StrOpt(
                 'network_config_update',
                 default=constant.NETWORK_CONFIG_UPDATE_ONCE,
@@ -219,8 +235,10 @@ class GlobalOptions(conf_base.Options):
                 help='If set to `on_change`, the static network '
                      'configuration of the metadata is compared at every '
                      'boot with the one that was applied before, and the '
-                     'difference is applied. With `once` it is applied only '
-                     'once for every instance id'),
+                     'difference is applied. A new instance id applies only '
+                     'the network configuration too, if nothing else changed '
+                     'in the metadata. With `once` it is applied only once '
+                     'for every instance id'),
             cfg.ListOpt(
                 'user_data_plugins',
                 default=[

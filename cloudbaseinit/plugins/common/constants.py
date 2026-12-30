@@ -14,3 +14,4 @@
 
 SHARED_DATA_USERNAME = "admin_user"
 SHARED_DATA_PASSWORD = "admin_password"
+SHARED_DATA_INSTANCE_ID = "instance_id"

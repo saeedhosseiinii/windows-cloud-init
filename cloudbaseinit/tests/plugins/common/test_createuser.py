@@ -17,6 +17,7 @@ import unittest.mock as mock
 
 from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit.plugins.common import base
+from cloudbaseinit.plugins.common import constants
 from cloudbaseinit.plugins.common import createuser
 from cloudbaseinit.tests import testutils
 
@@ -141,3 +142,91 @@ class CreateUserPluginTests(unittest.TestCase):
     def test_execute_rename_admin_taken(self):
         self._test_execute(rename_admin_user=True,
                            rename_admin_taken=True)
+
+    @testutils.ConfPatcher('groups', [])
+    @testutils.ConfPatcher('change_only_provided_settings', True)
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    @mock.patch.object(CreateUserPlugin, 'create_user')
+    @mock.patch.object(CreateUserPlugin, 'post_create_user')
+    def _test_only_provided(
+            self, mock_post_create_user, mock_create_user, mock_get_os_utils,
+            user_exists=True, metadata_password=None, rename_admin_user=False,
+            expected_set=False):
+        mock_osutils = mock_get_os_utils.return_value
+        mock_osutils.user_exists.return_value = user_exists
+        mock_osutils.enum_users.return_value = ["Administrator"]
+        mock_service = mock.Mock(can_update_password=False)
+        mock_service.get_admin_username.return_value = "Admin"
+        mock_service.get_admin_password.return_value = metadata_password
+        shared_data = {}
+
+        with testutils.ConfPatcher('rename_admin_user', rename_admin_user):
+            with testutils.LogSnatcher("cloudbaseinit.plugins.common."
+                                       "createuser"):
+                self._create_user.execute(mock_service, shared_data)
+
+        self.assertEqual(expected_set, mock_osutils.set_user_password.called)
+        self.assertEqual(expected_set or not user_exists,
+                         mock_post_create_user.called)
+        self.assertEqual(not user_exists, mock_create_user.called)
+        self.assertEqual(not user_exists,
+                         constants.SHARED_DATA_PASSWORD in shared_data)
+        self.assertEqual(rename_admin_user, mock_osutils.rename_user.called)
+
+    def test_only_provided(self):
+        self._test_only_provided()
+
+    def test_only_provided_renamed_admin(self):
+        self._test_only_provided(rename_admin_user=True)
+
+    def test_only_provided_provided(self):
+        self._test_only_provided(
+            metadata_password="Passw0rd", expected_set=True)
+
+    def test_only_provided_provided_not_injected(self):
+        with testutils.ConfPatcher('inject_user_password', False):
+            self._test_only_provided(metadata_password="Passw0rd")
+
+    def test_only_provided_new_user(self):
+        self._test_only_provided(user_exists=False)
+
+    @testutils.ConfPatcher('change_only_provided_settings', True)
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    def _test_only_provided_nothing(self, mock_get_os_utils,
+                                    expected_change=False, public_keys=None):
+        mock_osutils = mock_get_os_utils.return_value
+        mock_osutils.user_exists.return_value = False
+        mock_osutils.enum_users.return_value = ["Administrator"]
+        mock_service = mock.Mock(can_update_password=False)
+        mock_service.get_admin_username.return_value = None
+        mock_service.get_admin_password.return_value = None
+        mock_service.get_public_keys.return_value = public_keys
+        with mock.patch.object(self._create_user, 'create_user') as create:
+            with testutils.LogSnatcher("cloudbaseinit.plugins.common."
+                                       "createuser"):
+                self.assertEqual(
+                    (base.PLUGIN_EXECUTION_DONE, False),
+                    self._create_user.execute(mock_service, {}))
+        self.assertEqual(
+            expected_change, create.called or mock_osutils.rename_user.called)
+        self.assertEqual(
+            expected_change, mock_osutils.add_user_to_local_group.called)
+
+    def test_only_provided_nothing(self):
+        self._test_only_provided_nothing()
+
+    def test_only_provided_public_keys(self):
+        self._test_only_provided_nothing(
+            public_keys=["key"], expected_change=True)
+
+    def test_only_provided_nothing_renamed_admin(self):
+        with testutils.ConfPatcher('rename_admin_user', True):
+            self._test_only_provided_nothing(expected_change=True)
+
+    def test_only_provided_password_not_consumed(self):
+        for changed in (True, False):
+            mock_service = mock.Mock(can_update_password=True)
+            mock_service.is_password_changed.return_value = changed
+            self.assertEqual(
+                changed, self._create_user._is_password_provided(mock_service))
+            mock_service.get_admin_password.assert_not_called()

@@ -55,13 +55,13 @@ class ConfigWinRMCertificateAuthPlugin(base.BasePlugin):
         return user_name, password
 
     def execute(self, service, shared_data):
-        user_name, password = self._get_credentials(service, shared_data)
-
         certs_data = service.get_client_auth_certs()
         if not certs_data:
             LOG.info("WinRM certificate authentication cannot be configured "
                      "as a certificate has not been provided in the metadata")
             return base.PLUGIN_EXECUTION_DONE, False
+
+        user_name, password = self._get_credentials(service, shared_data)
 
         osutils = osutils_factory.get_os_utils()
         security_utils = security.WindowsSecurityUtils()

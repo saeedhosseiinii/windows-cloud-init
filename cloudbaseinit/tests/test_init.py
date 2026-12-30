@@ -27,6 +27,7 @@ CONF = cloudbaseinit_conf.CONF
 class TestInitManager(unittest.TestCase):
 
     def setUp(self):
+        self.addCleanup(setattr, sys, 'platform', sys.platform)
         self._win32com_mock = mock.MagicMock()
         self._comtypes_mock = mock.MagicMock()
         self._pywintypes_mock = mock.MagicMock()
@@ -251,7 +252,8 @@ class TestInitManager(unittest.TestCase):
         requirements_calls = [mock.call(self.osutils, plugin)
                               for plugin in plugins]
         exec_plugin_calls = [mock.call(self.osutils, service, plugin,
-                                       instance_id, {})
+                                       instance_id,
+                                       {'instance_id': instance_id})
                              for plugin in plugins]
 
         with testutils.LogSnatcher('cloudbaseinit.init') as snatcher:

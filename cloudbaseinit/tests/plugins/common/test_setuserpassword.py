@@ -306,3 +306,38 @@ class SetUserPasswordPluginTests(unittest.TestCase):
         osutils = mock_get_os_utils.return_value
         osutils.change_password_next_logon.assert_called_once_with(
             mock.sentinel.username)
+
+    @testutils.ConfPatcher('change_only_provided_settings', True)
+    def _test_only_provided(self, metadata_password=None,
+                            created_password=None,
+                            expected_password=None):
+        mock_service = mock.Mock(can_update_password=False)
+        mock_service.get_admin_password.return_value = metadata_password
+        mock_osutils = mock.Mock()
+        shared_data = {}
+        if created_password:
+            shared_data[constants.SHARED_DATA_PASSWORD] = created_password
+
+        with testutils.ConfPatcher('first_logon_behaviour', 'no'):
+            with testutils.LogSnatcher('cloudbaseinit.plugins.common.'
+                                       'setuserpassword'):
+                password = self._setpassword_plugin._set_password(
+                    mock_service, mock_osutils, 'user', shared_data)
+
+        self.assertEqual(expected_password, password)
+        if expected_password:
+            mock_osutils.set_user_password.assert_called_once_with(
+                'user', expected_password)
+        else:
+            mock_osutils.set_user_password.assert_not_called()
+
+    def test_only_provided(self):
+        self._test_only_provided()
+
+    def test_only_provided_provided(self):
+        self._test_only_provided(
+            metadata_password='Passw0rd', expected_password='Passw0rd')
+
+    def test_only_provided_new_user(self):
+        self._test_only_provided(
+            created_password='random', expected_password='random')

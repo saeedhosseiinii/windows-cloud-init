@@ -24,6 +24,7 @@ from cloudbaseinit import exception
 from cloudbaseinit.models import network as network_model
 from cloudbaseinit.osutils import factory as osutils_factory
 from cloudbaseinit.plugins.common import base as plugin_base
+from cloudbaseinit.plugins.common import constants as plugin_constant
 from cloudbaseinit.utils import network
 
 
@@ -346,14 +347,19 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
     @staticmethod
     def _add_to_config(config, adapter, address, gateway, nameservers):
         """Add an address to a config, see `_get_config`"""
+        ip_network = netaddr.IPNetwork(address)
+        gateway = netaddr.IPAddress(gateway) if gateway else None
+        if gateway and gateway.version != ip_network.version:
+            gateway = None
+
         adapter_config = config.setdefault(
             adapter, {"ipv4": None, "ipv6": None, "dns": []})
-        family = "ipv6" if netaddr.valid_ipv6(address.split("/")[0]) \
-            else "ipv4"
+        family = "ipv%d" % ip_network.version
         family_config = adapter_config[family] or {
             "addresses": [], "gateway": None}
-        family_config["addresses"].append(address)
-        family_config["gateway"] = family_config["gateway"] or gateway
+        family_config["addresses"].append(str(ip_network))
+        if gateway and not family_config["gateway"]:
+            family_config["gateway"] = str(gateway)
         adapter_config[family] = family_config
         for nameserver in nameservers:
             if nameserver not in adapter_config["dns"]:
@@ -363,8 +369,8 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         """Get the static configuration of every adapter in the metadata.
 
         The keys are the MAC addresses, or the names of the adapters without
-        a MAC address in the metadata. Return None if there is no network
-        metadata, or if it has links that can not be updated.
+        a MAC address in the metadata. Return None if the metadata has links
+        that can not be updated.
         """
         config = {}
         details = service.get_network_details_v2()
@@ -390,7 +396,7 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
 
         details = service.get_network_details()
         if not details:
-            return None
+            return config
 
         osutils = osutils_factory.get_os_utils()
         for nic in _preprocess_nics(details, osutils.get_network_adapters()):
@@ -407,31 +413,46 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         return config
 
     @staticmethod
+    def _find_adapter_name(osutils, adapter):
+        for name, mac in osutils.get_network_adapters():
+            if adapter in ((name or "").lower(), mac.lower()):
+                return name
+
+    @staticmethod
     def _save_applied_config(osutils, instance_id, config):
         osutils.set_config_value(APPLIED_CONFIG_NAME, json.dumps(config),
                                  instance_id)
 
-    @staticmethod
-    def _update_adapter(osutils, adapter, config, applied_config):
-        names = [name for name, mac in osutils.get_network_adapters()
-                 if adapter in ((name or "").lower(), mac.lower())]
-        if not names:
-            raise exception.ItemNotFoundException(
-                'Network adapter "%s" not found' % adapter)
+    def _save_present_adapters(self, osutils, instance_id, config):
+        """Save the config of the adapters that the system has now.
 
+        An adapter that appears later is configured by the next update.
+        """
+        self._save_applied_config(osutils, instance_id, {
+            adapter: adapter_config
+            for adapter, adapter_config in config.items()
+            if self._find_adapter_name(osutils, adapter)})
+
+    @staticmethod
+    def _update_adapter(osutils, name, config, old_configs, dhcp_versions):
         LOG.info("Updating network adapter \"%(name)s\": %(config)s",
-                 {"name": names[0], "config": config})
-        for family in ("ipv4", "ipv6"):
-            family_config = config[family]
-            applied = applied_config[family] or {
-                "addresses": [], "gateway": None}
-            if family_config and family_config != applied:
+                 {"name": name, "config": config})
+        for ip_version in (4, 6):
+            family = "ipv%d" % ip_version
+            old = [old_config[family] for old_config in old_configs]
+            if any(value != config[family] for value in old):
+                # Without a new config, remove what an update left behind
+                new = config[family] or {"addresses": [], "gateway": None}
+                old = [value for value in old if value]
                 osutils.update_static_network_config(
-                    names[0], family_config["addresses"],
-                    family_config["gateway"], applied["addresses"],
-                    applied["gateway"])
-        if config["dns"] and config["dns"] != applied_config["dns"]:
-            osutils.set_dns_nameservers(names[0], config["dns"])
+                    name, new["addresses"], new["gateway"],
+                    [address for value in old
+                     for address in value["addresses"]],
+                    [value["gateway"] for value in old if value["gateway"]],
+                    restore_dhcp=ip_version in dhcp_versions)
+        if config["dns"] and any(old_config["dns"] != config["dns"]
+                                 for old_config in old_configs):
+            osutils.set_dns_nameservers(name, config["dns"])
 
     def is_update_enabled(self):
         return (CONF.network_config_update ==
@@ -443,7 +464,7 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             return False
 
         osutils = osutils_factory.get_os_utils()
-        instance_id = service.get_instance_id()
+        instance_id = shared_data[plugin_constant.SHARED_DATA_INSTANCE_ID]
         saved_config = osutils.get_config_value(
             APPLIED_CONFIG_NAME, instance_id)
         if not saved_config:
@@ -451,29 +472,47 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             # changed since then is unknown, so only the next change counts.
             LOG.info("No applied network configuration was saved, using the "
                      "current metadata as the starting point")
-            self._save_applied_config(osutils, instance_id, config)
+            self._save_present_adapters(osutils, instance_id, config)
             return False
 
-        applied_config = json.loads(saved_config)
+        saved_config = json.loads(saved_config)
         failed_adapters = []
         for adapter, adapter_config in config.items():
-            applied = applied_config.get(
+            applied = saved_config.get(
                 adapter, {"ipv4": None, "ipv6": None, "dns": []})
+            # The configs of updates that did not end. Parts of them can be
+            # on the adapter.
+            pending = applied.pop("pending", [])
+            dhcp_versions = applied.pop("dhcp", [])
             # What is not in the metadata any more is left as it is
             adapter_config = {key: value or applied[key]
                               for key, value in adapter_config.items()}
-            if adapter_config == applied:
+            if adapter_config == applied and not pending:
                 continue
+            name = self._find_adapter_name(osutils, adapter)
+            if not name:
+                LOG.warning('Network adapter "%s" not found', adapter)
+                continue
+
+            if not pending:
+                dhcp_versions = [ip_version for ip_version in (4, 6)
+                                 if osutils.is_dhcp_enabled(name, ip_version)]
+            old_configs = [applied] + pending
+            if adapter_config not in pending:
+                pending = pending + [adapter_config]
+            saved_config[adapter] = dict(
+                applied, pending=pending, dhcp=dhcp_versions)
+            self._save_applied_config(osutils, instance_id, saved_config)
             try:
                 self._update_adapter(
-                    osutils, adapter, adapter_config, applied)
+                    osutils, name, adapter_config, old_configs,
+                    dhcp_versions)
             except Exception as ex:
                 LOG.exception(ex)
                 failed_adapters.append(adapter)
             else:
-                applied_config[adapter] = adapter_config
-                self._save_applied_config(
-                    osutils, instance_id, applied_config)
+                saved_config[adapter] = adapter_config
+                self._save_applied_config(osutils, instance_id, saved_config)
 
         if failed_adapters:
             raise exception.CloudbaseInitException(
@@ -484,12 +523,16 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
 
     def execute(self, service, shared_data):
         result = self._execute(service)
-        if self.is_update_enabled() and service.get_instance_id():
-            config = self._get_config(service)
-            if config is not None:
-                self._save_applied_config(
-                    osutils_factory.get_os_utils(), service.get_instance_id(),
-                    config)
+        if self.is_update_enabled():
+            instance_id = shared_data[plugin_constant.SHARED_DATA_INSTANCE_ID]
+            try:
+                config = self._get_config(service)
+                if instance_id and config is not None:
+                    self._save_present_adapters(
+                        osutils_factory.get_os_utils(), instance_id, config)
+            except Exception as ex:
+                # The network is configured, it must not be done again
+                LOG.exception(ex)
         return result
 
     def _execute(self, service):

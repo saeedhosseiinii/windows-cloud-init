@@ -20,9 +20,11 @@ from oslo_log import log as oslo_logging
 
 from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit import exception
+from cloudbaseinit import instance
 from cloudbaseinit.metadata import factory as metadata_factory
 from cloudbaseinit.osutils import factory as osutils_factory
 from cloudbaseinit.plugins.common import base as plugins_base
+from cloudbaseinit.plugins.common import constants as plugins_constant
 from cloudbaseinit.plugins import factory as plugins_factory
 from cloudbaseinit.utils import log as logging
 from cloudbaseinit import version
@@ -128,7 +130,8 @@ class InitManager(object):
             version.check_latest_version(log_version)
 
     def _handle_plugins_stage(self, osutils, service, instance_id, stage):
-        plugins_shared_data = {}
+        plugins_shared_data = {
+            plugins_constant.SHARED_DATA_INSTANCE_ID: instance_id}
         reboot_required = False
         stage_success = True
         plugins = plugins_factory.load_plugins(stage)
@@ -224,10 +227,9 @@ class InitManager(object):
                 LOG.info("Reporting provisioning started")
                 service.provisioning_started()
 
-            instance_id = service.get_instance_id()
-            LOG.debug('Instance id: %s', instance_id)
-
             try:
+                instance_id = instance.get_instance_id(osutils, service)
+                LOG.debug('Instance id: %s', instance_id)
                 stage_success, reboot_required = self._handle_plugins_stage(
                     osutils, service, instance_id,
                     plugins_base.PLUGIN_STAGE_MAIN)

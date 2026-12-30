@@ -97,7 +97,9 @@ class UserDataUtilsTest(unittest.TestCase):
 
     @mock.patch('cloudbaseinit.plugins.common.userdatautils.'
                 'get_command')
-    @mock.patch('time.sleep', mock.Mock())
+    @testutils.ConfPatcher('retry_interrupted_scripts', True)
+    @mock.patch('cloudbaseinit.plugins.common.execcmd.SHUTDOWN_WAIT_SECONDS',
+                0)
     def _test_execute_user_data_script(self, mock_get_command,
                                        mock_get_os_utils, shutting_down,
                                        expected_ret_val):

@@ -18,18 +18,27 @@ from oslo_log import log as oslo_logging
 
 from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit import init
+from cloudbaseinit import instance
+from cloudbaseinit.osutils import factory as osutils_factory
 from cloudbaseinit.utils import log as logging
 
 CONF = cloudbaseinit_conf.CONF
 
 LOG = oslo_logging.getLogger(__name__)
 
+RESET_ARGUMENT = "--reset"
+
 
 def main():
-    CONF(sys.argv[1:])
+    # Not an option of the configuration, it would reset the state every time
+    args = [arg for arg in sys.argv[1:] if arg != RESET_ARGUMENT]
+    CONF(args)
     logging.setup('cloudbaseinit')
 
     try:
+        if RESET_ARGUMENT in sys.argv[1:]:
+            instance.reset(osutils_factory.get_os_utils())
+            return
         init.InitManager().configure_host()
     except Exception as exc:
         LOG.exception(exc)

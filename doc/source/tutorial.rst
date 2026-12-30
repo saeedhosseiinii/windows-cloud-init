@@ -124,11 +124,13 @@ or the parts of a multi-part user data:
   not executed on the next boot either, because the plugin is not executed again
 
 If a script is still running when the system shuts down or restarts, or when the
-Cloudbase-Init service is stopped, it is interrupted, and the plugin is executed again on
-the next boot. If it is interrupted again, the plugin is not executed any more, because
+Cloudbase-Init service is stopped, it is interrupted. By default it counts as executed,
+and the scripts after it may not be executed at all. With `retry_interrupted_scripts` set to *True*, the
+plugin is executed again on the next boot, including the scripts that already ended, so they all
+need to be safe to repeat. If it is interrupted again, the plugin is not executed any more, because
 a script that restarts the system by itself would otherwise do it at every boot.
 Such a script should use the exit codes to request the reboot, or exit with 0 right after it
 starts the shutdown.
 
-To notice a shutdown, Cloudbase-Init waits up to 10 seconds after a script that ends with any
+To notice a shutdown, with this option Cloudbase-Init waits up to 10 seconds after a script that ends with any
 other exit code than 0 and the ones above.

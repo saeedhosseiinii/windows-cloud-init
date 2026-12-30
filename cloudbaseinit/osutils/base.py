@@ -116,7 +116,11 @@ class BaseOSUtils(object):
         raise NotImplementedError()
 
     def update_static_network_config(self, name, addresses, gateway,
-                                     old_addresses, old_gateway):
+                                     old_addresses, old_gateways,
+                                     restore_dhcp=False):
+        raise NotImplementedError()
+
+    def is_dhcp_enabled(self, name, ip_version):
         raise NotImplementedError()
 
     def set_dns_nameservers(self, name, dnsnameservers):
@@ -135,6 +139,15 @@ class BaseOSUtils(object):
 
     def get_config_value(self, name, section=None):
         raise NotImplementedError()
+
+    def delete_config_section(self, section):
+        raise NotImplementedError()
+
+    def delete_all_config(self):
+        raise NotImplementedError()
+
+    def get_machine_uuid(self):
+        """Get the UUID of the (virtual) hardware, None if it has none."""
 
     def wait_for_boot_completion(self):
         pass

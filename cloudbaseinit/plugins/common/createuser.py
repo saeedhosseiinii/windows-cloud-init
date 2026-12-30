@@ -50,11 +50,30 @@ class BaseCreateUserPlugin(base.BasePlugin, metaclass=abc.ABCMeta):
         # by SetUserPasswordPlugin (starting from Grizzly)
         return osutils.generate_random_password(CONF.user_password_length)
 
+    @staticmethod
+    def _is_password_provided(service):
+        if not CONF.inject_user_password:
+            return False
+        if service.can_update_password:
+            # Getting the password can remove it from the service
+            return service.is_password_changed()
+        return bool(service.get_admin_password())
+
     def execute(self, service, shared_data):
         user_name = service.get_admin_username() or CONF.username
         shared_data[constants.SHARED_DATA_USERNAME] = user_name
 
         osutils = osutils_factory.get_os_utils()
+        keep_password = False
+        if CONF.change_only_provided_settings:
+            keep_password = not self._is_password_provided(service)
+            if (keep_password and not CONF.rename_admin_user and
+                    not service.get_admin_username() and
+                    not service.get_public_keys()):
+                LOG.info('No user, password or public keys provided, no user '
+                         'is created or changed')
+                return base.PLUGIN_EXECUTION_DONE, False
+
         password = self._get_password(osutils)
 
         if CONF.rename_admin_user:
@@ -67,21 +86,28 @@ class BaseCreateUserPlugin(base.BasePlugin, metaclass=abc.ABCMeta):
                          {'admin_user_name': admin_user_name,
                           'new_user_name': user_name})
                 osutils.rename_user(admin_user_name, user_name)
-                osutils.set_user_password(user_name, password)
+                if not keep_password:
+                    osutils.set_user_password(user_name, password)
             else:
                 LOG.info('"%s" is already the name of the builtin admin '
                          'user, skipping renaming', user_name)
         elif osutils.user_exists(user_name):
-            LOG.info('Setting password for existing user "%s"', user_name)
-            osutils.set_user_password(user_name, password)
+            if keep_password:
+                LOG.info('No password provided, keeping the password of the '
+                         'existing user "%s"', user_name)
+            else:
+                LOG.info('Setting password for existing user "%s"', user_name)
+                osutils.set_user_password(user_name, password)
         else:
             LOG.info('Creating user "%s" and setting password', user_name)
+            keep_password = False
             self.create_user(user_name, password, osutils)
 
             # TODO(alexpilotti): encrypt with DPAPI
             shared_data[constants.SHARED_DATA_PASSWORD] = password
 
-        self.post_create_user(user_name, password, osutils)
+        if not keep_password:
+            self.post_create_user(user_name, password, osutils)
 
         for group_name in CONF.groups:
             try:

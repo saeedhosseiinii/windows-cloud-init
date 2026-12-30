@@ -152,3 +152,10 @@ class ConfigWinRMCertificateAuthPluginTests(unittest.TestCase):
     def test_execute_no_cert_data(self):
         cert_upn = mock.MagicMock()
         self._test_execute(cert_data=None, cert_upn=cert_upn)
+
+    def test_execute_no_certificates_no_password(self):
+        mock_service = mock.Mock()
+        mock_service.get_client_auth_certs.return_value = None
+        mock_service.get_admin_password.return_value = None
+        self.assertEqual((base.PLUGIN_EXECUTION_DONE, False),
+                         self._certif_auth.execute(mock_service, {}))

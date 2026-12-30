@@ -35,14 +35,20 @@ class WMIError(Exception):
 
 
 class FakeCimClass(object):
-    """A CIM class that keeps its instances, and logs their changes."""
+    """A CIM class that keeps its instances, and logs their changes.
 
-    def __init__(self, log, key):
+    As Windows does, it refuses an instance that already exists, and returns
+    the IP addresses in their short form.
+    """
+
+    def __init__(self, log, key, unique):
         self._log = log
         self._key = key
+        self._unique = unique
         self.instances = []
         self.failures = []
         self.new_state = 4
+        self.on_delete = lambda instance: None
 
     def __call__(self, **query):
         return [instance for instance in self.instances
@@ -50,6 +56,11 @@ class FakeCimClass(object):
                        for name, value in query.items())]
 
     def add(self, **properties):
+        for name in ("IPAddress", "NextHop"):
+            if name in properties:
+                properties[name] = str(netaddr.IPAddress(properties[name]))
+        if self(**{name: properties[name] for name in self._unique}):
+            raise WMIError("The object already exists")
         instance = mock.Mock(spec=list(properties) + ["Delete_"],
                              **properties)
         instance.Delete_.side_effect = lambda: self._delete(instance)
@@ -58,6 +69,7 @@ class FakeCimClass(object):
     def _delete(self, instance):
         self.instances.remove(instance)
         self._log.append(("delete", getattr(instance, self._key)))
+        self.on_delete(instance)
 
     def create(self, **properties):
         key = properties[self._key]
@@ -66,7 +78,9 @@ class FakeCimClass(object):
         if self._key == "IPAddress":
             properties["AddressState"] = self.new_state
         else:
-            properties.setdefault("NextHop", "on-link")
+            properties.setdefault(
+                "NextHop",
+                "::" if properties["AddressFamily"] == 23 else "0.0.0.0")
         self.add(**properties)
         self._log.append(("create", key))
 
@@ -3177,13 +3191,18 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
             mock.sentinel.vlan_id)
 
     def _prepare_update(self, addresses=("192.0.2.10/24",),
-                        gateway="192.0.2.1", family=2):
+                        gateway="192.0.2.1", family=2, dhcp=0):
         self._log = []
-        self._addresses = FakeCimClass(self._log, "IPAddress")
-        self._routes = FakeCimClass(self._log, "DestinationPrefix")
+        self._addresses = FakeCimClass(
+            self._log, "IPAddress", ["InterfaceAlias", "IPAddress"])
+        self._routes = FakeCimClass(
+            self._log, "DestinationPrefix",
+            ["InterfaceAlias", "DestinationPrefix", "NextHop"])
         conn = self._wmi_mock.WMI.return_value
         conn.MSFT_NetIPAddress = self._addresses
         conn.MSFT_NetRoute = self._routes
+        self._interface = mock.Mock(Dhcp=dhcp)
+        conn.MSFT_NetIPInterface.return_value = [self._interface]
 
         for address in addresses:
             ip_address, prefix_len = address.split("/")
@@ -3199,21 +3218,16 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
 
     @mock.patch('time.sleep')
     @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
-                '._fix_network_adapter_dhcp')
-    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
                 '.check_os_version')
     def _update_static_network_config(self, addresses, gateway, old_addresses,
-                                      old_gateway, mock_check_os_version,
-                                      mock_fix_dhcp, mock_sleep, family=2):
+                                      old_gateways, mock_check_os_version,
+                                      mock_sleep, restore_dhcp=False):
         mock_check_os_version.return_value = True
         self._sleep = mock_sleep
-        try:
-            with testutils.LogSnatcher('cloudbaseinit.osutils.windows'):
-                self._winutils.update_static_network_config(
-                    "Ethernet", addresses, gateway, old_addresses,
-                    old_gateway)
-        finally:
-            mock_fix_dhcp.assert_called_once_with("Ethernet", False, family)
+        with testutils.LogSnatcher('cloudbaseinit.osutils.windows'):
+            self._winutils.update_static_network_config(
+                "Ethernet", addresses, gateway, old_addresses, old_gateways,
+                restore_dhcp=restore_dhcp)
 
     def _assert_network_config(self, addresses, routes):
         self.assertEqual(
@@ -3230,7 +3244,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self._prepare_update(["192.0.2.10/24", "192.0.2.99/24"])
         self._update_static_network_config(
             ["198.51.100.10/24"], "198.51.100.1",
-            ["192.0.2.10/24"], "192.0.2.1")
+            ["192.0.2.10/24"], ["192.0.2.1"])
         self._assert_network_config(
             ["198.51.100.10/24", "192.0.2.99/24"],
             [("0.0.0.0/0", "198.51.100.1")])
@@ -3244,14 +3258,14 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
                              "2001:db8::1", family=23)
         self._update_static_network_config(
             ["2001:db8:1::10/64"], "fe80::1",
-            ["2001:db8::10/64"], "2001:db8::1", family=23)
+            ["2001:db8::10/64"], ["2001:db8::1"])
         self._assert_network_config(
             ["2001:db8:1::10/64", "fe80::5/64"], [("::/0", "fe80::1")])
 
     def test_update_static_network_config_gateway_only(self):
         self._prepare_update()
         self._update_static_network_config(
-            ["192.0.2.10/24"], "192.0.2.254", ["192.0.2.10/24"], "192.0.2.1")
+            ["192.0.2.10/24"], "192.0.2.254", ["192.0.2.10/24"], ["192.0.2.1"])
         self._assert_network_config(
             ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.254")])
         self.assertEqual(
@@ -3260,7 +3274,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     def test_update_static_network_config_same_gateway(self):
         self._prepare_update()
         self._update_static_network_config(
-            ["192.0.2.11/24"], "192.0.2.1", ["192.0.2.10/24"], "192.0.2.1")
+            ["192.0.2.11/24"], "192.0.2.1", ["192.0.2.10/24"], ["192.0.2.1"])
         self._assert_network_config(
             ["192.0.2.11/24"], [("0.0.0.0/0", "192.0.2.1")])
         self.assertEqual(
@@ -3271,7 +3285,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
                              "198.51.100.1")
         self._update_static_network_config(
             ["198.51.100.10/24"], "198.51.100.1",
-            ["192.0.2.10/24"], "192.0.2.1")
+            ["192.0.2.10/24"], ["192.0.2.1"])
         self._assert_network_config(
             ["198.51.100.10/24"], [("0.0.0.0/0", "198.51.100.1")])
         self.assertEqual([("delete", "192.0.2.10")], self._log)
@@ -3279,7 +3293,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     def test_update_static_network_config_prefix_len(self):
         self._prepare_update()
         self._update_static_network_config(
-            ["192.0.2.10/25"], "192.0.2.1", ["192.0.2.10/24"], "192.0.2.1")
+            ["192.0.2.10/25"], "192.0.2.1", ["192.0.2.10/24"], ["192.0.2.1"])
         self._assert_network_config(
             ["192.0.2.10/25"], [("0.0.0.0/0", "192.0.2.1")])
 
@@ -3287,14 +3301,14 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self._prepare_update()
         self._update_static_network_config(
             ["198.51.100.10/32"], "203.0.113.1",
-            ["192.0.2.10/24"], "192.0.2.1")
+            ["192.0.2.10/24"], ["192.0.2.1"])
         self._assert_network_config(
             ["198.51.100.10/32"],
-            [("0.0.0.0/0", "203.0.113.1"), ("203.0.113.1/32", "on-link")])
+            [("0.0.0.0/0", "203.0.113.1"), ("203.0.113.1/32", "0.0.0.0")])
 
         self._update_static_network_config(
             ["192.0.2.10/24"], "192.0.2.1",
-            ["198.51.100.10/32"], "203.0.113.1")
+            ["198.51.100.10/32"], ["203.0.113.1"])
         self._assert_network_config(
             ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.1")])
 
@@ -3305,7 +3319,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
                 exception.CloudbaseInitException, "already in use"):
             self._update_static_network_config(
                 ["192.0.2.11/24"], "192.0.2.1",
-                ["192.0.2.10/24"], "192.0.2.1")
+                ["192.0.2.10/24"], ["192.0.2.1"])
         self._assert_network_config(
             ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.1")])
 
@@ -3314,7 +3328,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self._prepare_update()
         self._addresses.new_state = 1
         self._update_static_network_config(
-            ["192.0.2.11/24"], "192.0.2.1", ["192.0.2.10/24"], "192.0.2.1")
+            ["192.0.2.11/24"], "192.0.2.1", ["192.0.2.10/24"], ["192.0.2.1"])
         self._assert_network_config(
             ["192.0.2.11/24"], [("0.0.0.0/0", "192.0.2.1")])
         self.assertEqual(
@@ -3328,7 +3342,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
             with self.assertRaises(WMIError):
                 self._update_static_network_config(
                     ["198.51.100.10/24", "192.0.2.10/25"], gateway,
-                    ["192.0.2.10/24"], "192.0.2.1")
+                    ["192.0.2.10/24"], ["192.0.2.1"])
             self._assert_network_config(
                 ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.1")])
 
@@ -3338,7 +3352,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         with self.assertRaises(WMIError):
             self._update_static_network_config(
                 ["198.51.100.10/24", "198.51.100.11/24"], "198.51.100.1",
-                ["192.0.2.10/24"], "192.0.2.1")
+                ["192.0.2.10/24"], ["192.0.2.1"])
         self._assert_network_config(
             ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.1")])
 
@@ -3347,7 +3361,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     def test_update_static_network_config_not_supported(self, _):
         with self.assertRaises(exception.CloudbaseInitException):
             self._winutils.update_static_network_config(
-                "Ethernet", ["192.0.2.10/24"], None, [], None)
+                "Ethernet", ["192.0.2.10/24"], None, [], [])
 
     @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
                 '._set_interface_dns')
@@ -3355,3 +3369,146 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self._winutils.set_dns_nameservers("Ethernet", ["192.0.2.53"])
         mock_set_interface_dns.assert_called_once_with(
             "Ethernet", ["192.0.2.53"])
+
+    def _prepare_registry(self, keys):
+        def open_key(hive, name, *args):
+            if name not in keys:
+                raise FileNotFoundError(name)
+            key = mock.MagicMock()
+            key.__enter__.return_value = name
+            return key
+
+        def get_subkeys(name):
+            prefix = name + "\\"
+            return [key[len(prefix):] for key in keys
+                    if key.startswith(prefix) and
+                    "\\" not in key[len(prefix):]]
+
+        def delete_key(hive, name):
+            self.assertEqual([], get_subkeys(name))
+            keys.remove(name)
+
+        self._winreg_mock.OpenKey.side_effect = open_key
+        self._winreg_mock.QueryInfoKey.side_effect = (
+            lambda name: (len(get_subkeys(name)), 0, 0))
+        self._winreg_mock.EnumKey.side_effect = (
+            lambda name, index: get_subkeys(name)[index])
+        self._winreg_mock.DeleteKey.side_effect = delete_key
+
+    def test_delete_config(self):
+        root = "SOFTWARE\\Cloudbase Solutions\\Cloudbase-Init"
+        first = [root + "\\id1", root + "\\id1\\Plugins"]
+        second = [root + "\\id10", root + "\\id10\\Plugins"]
+        keys = ["SOFTWARE\\Cloudbase Solutions", root] + first + second
+        self._prepare_registry(keys)
+
+        self._winutils.delete_config_section("missing")
+        self._winutils.delete_config_section("id1")
+        self.assertEqual(
+            ["SOFTWARE\\Cloudbase Solutions", root] + second, keys)
+
+        self._winutils.delete_all_config()
+        self.assertEqual(["SOFTWARE\\Cloudbase Solutions"], keys)
+
+    def test_get_machine_uuid(self):
+        conn = self._wmi_mock.WMI.return_value
+        machine_uuid = "4C4C4544-0000-2010-8020-80C04F202020"
+        for value, expected in (
+                (machine_uuid.lower(), machine_uuid),
+                ("00000000-0000-0000-0000-000000000000", None),
+                ("FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", None),
+                (None, None)):
+            conn.Win32_ComputerSystemProduct.return_value = [
+                mock.Mock(UUID=value)]
+            self.assertEqual(expected, self._winutils.get_machine_uuid())
+
+    def test_update_static_network_config_dhcp(self):
+        self._prepare_update([], None, dhcp=1)
+        self._update_static_network_config(
+            ["192.0.2.10/24"], "192.0.2.1", [], [], restore_dhcp=True)
+        self.assertEqual(0, self._interface.Dhcp)
+        self._assert_network_config(
+            ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.1")])
+
+    def test_update_static_network_config_dhcp_restored(self):
+        self._prepare_update([], None, dhcp=1)
+        self._addresses.new_state = 2
+        with self.assertRaises(exception.CloudbaseInitException):
+            self._update_static_network_config(
+                ["192.0.2.10/24"], "192.0.2.1", [], [], restore_dhcp=True)
+        self.assertEqual(1, self._interface.Dhcp)
+        self._assert_network_config([], [])
+
+    def test_update_static_network_config_same_gateway_off_subnet(self):
+        self._prepare_update()
+        self._update_static_network_config(
+            ["198.51.100.10/32"], "192.0.2.1",
+            ["192.0.2.10/24"], ["192.0.2.1"])
+        self._assert_network_config(
+            ["198.51.100.10/32"],
+            [("0.0.0.0/0", "192.0.2.1"), ("192.0.2.1/32", "0.0.0.0")])
+
+    def test_update_static_network_config_ipv6_text_form(self):
+        self._prepare_update(["2001:db8::10/64"], "2001:db8::1", family=23)
+        self._update_static_network_config(
+            ["2001:DB8:0::20/64"], "2001:DB8:0::1",
+            ["2001:DB8:0::10/64"], ["2001:DB8:0::1"])
+        self._assert_network_config(
+            ["2001:db8::20/64"], [("::/0", "2001:db8::1")])
+
+        self._update_static_network_config(
+            ["2001:db8::20/64"], "2001:db8::2",
+            ["2001:db8::20/64"], ["2001:DB8:0::1"])
+        self._assert_network_config(
+            ["2001:db8::20/64"], [("::/0", "2001:db8::2")])
+
+    def test_update_static_network_config_existing_duplicate(self):
+        self._prepare_update(["192.0.2.10/24", "192.0.2.11/24"])
+        self._addresses.instances[1].AddressState = 2
+        with self.assertRaises(exception.CloudbaseInitException):
+            self._update_static_network_config(
+                ["192.0.2.11/24"], "192.0.2.1",
+                ["192.0.2.10/24", "192.0.2.11/24"], ["192.0.2.1"])
+        self._assert_network_config(
+            ["192.0.2.10/24", "192.0.2.11/24"], [("0.0.0.0/0", "192.0.2.1")])
+
+    def test_update_static_network_config_user_change_not_restored(self):
+        # The user replaced the old address
+        self._prepare_update(["192.0.2.99/24"])
+        self._addresses.new_state = 2
+        with self.assertRaises(exception.CloudbaseInitException):
+            self._update_static_network_config(
+                ["192.0.2.11/24"], "192.0.2.1",
+                ["192.0.2.10/24"], ["192.0.2.1"])
+        self._assert_network_config(
+            ["192.0.2.99/24"], [("0.0.0.0/0", "192.0.2.1")])
+
+    def test_update_static_network_config_route_removed_with_address(self):
+        self._prepare_update()
+        self._addresses.on_delete = (
+            lambda _: self._routes.instances.clear())
+        self._update_static_network_config(
+            ["192.0.2.11/24"], "192.0.2.1",
+            ["192.0.2.10/24"], ["192.0.2.1"])
+        self._assert_network_config(
+            ["192.0.2.11/24"], [("0.0.0.0/0", "192.0.2.1")])
+
+    def test_update_static_network_config_remove(self):
+        self._prepare_update(["192.0.2.10/24", "192.0.2.99/24"])
+        self._update_static_network_config(
+            [], None, ["192.0.2.10/24"], ["192.0.2.1"], restore_dhcp=True)
+        self._assert_network_config(["192.0.2.99/24"], [])
+        self.assertEqual(1, self._interface.Dhcp)
+
+    def test_update_static_network_config_ipv6_scope_id(self):
+        self._prepare_update(["2001:db8::10/64"], "2001:db8::1", family=23)
+        self._routes.add(
+            AddressFamily=23, InterfaceAlias="Ethernet",
+            DestinationPrefix="fe80::%12/64", NextHop="::")
+        self._update_static_network_config(
+            ["2001:db8::10/64"], "2001:db8:1::1",
+            ["2001:db8::10/64"], ["2001:db8::1"])
+        self._assert_network_config(
+            ["2001:db8::10/64"],
+            [("fe80::%12/64", "::"), ("2001:db8:1::1/128", "::"),
+             ("::/0", "2001:db8:1::1")])

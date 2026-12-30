@@ -66,6 +66,7 @@ class TestFileExecutilsPlugin(unittest.TestCase):
         mock_execute.assert_called_once_with()
         self.assertEqual(0, retval)
 
+    @testutils.ConfPatcher('retry_interrupted_scripts', True)
     @mock.patch('cloudbaseinit.plugins.common.execcmd.'
                 'BaseCommand.execute')
     def test_exec_file_interrupted(self, mock_execute, mock_get_os_utils):

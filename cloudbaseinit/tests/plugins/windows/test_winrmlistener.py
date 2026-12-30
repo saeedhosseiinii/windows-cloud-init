@@ -277,3 +277,17 @@ class ConfigWinRMListenerPluginTests(unittest.TestCase):
 
     def test_execute_https_protocol(self):
         self._test_execute(protocol="HTTPS")
+
+    @testutils.ConfPatcher('change_only_provided_settings', True)
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    def test_execute_only_provided_no_listeners(self, mock_get_os_utils):
+        mock_service = mock.Mock()
+        mock_service.get_winrm_listeners_configuration.return_value = None
+        self.assertEqual((base.PLUGIN_EXECUTION_DONE, False),
+                         self._winrmlistener.execute(mock_service, {}))
+        mock_get_os_utils.assert_not_called()
+
+    def test_execute_only_provided_listeners(self):
+        mock.sentinel.service = mock.Mock()
+        with testutils.ConfPatcher('change_only_provided_settings', True):
+            self._test_execute(protocol="HTTPS")
