@@ -148,8 +148,9 @@ class GlobalOptions(conf_base.Options):
                 'keep_existing_password', default=False,
                 help='If no password is provided, do not change the password '
                      'of a user that already exists. A new user gets a '
-                     'random password in any case. Do not enable it for '
-                     'images with a well-known password'),
+                     'random password in any case. This also applies to the '
+                     '"users" of a cloud-config. Do not enable it for images '
+                     'with a well-known password'),
             cfg.StrOpt(
                 'first_logon_behaviour',
                 default=constant.CLEAR_TEXT_INJECTED_ONLY,

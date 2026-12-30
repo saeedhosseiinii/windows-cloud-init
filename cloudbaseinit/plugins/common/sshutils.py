@@ -77,6 +77,9 @@ def set_public_keys(username, public_keys, osutils):
     and not from the profile of the user. Other configurations do not have
     this rule, so the keys of the administrators are set in both places.
     """
+    if isinstance(public_keys, str):
+        public_keys = public_keys.splitlines()
+
     try:
         _set_user_authorized_keys(username, public_keys, osutils)
     finally:

@@ -148,7 +148,8 @@ when the user is never forced to change the password.
 If the metadata source can not receive the generated password, nobody knows it.
 With `keep_existing_password` set to *True*, the password of a user that already
 exists is not changed when no password is provided, as cloud-init does. A new
-user still gets a random password. Do not enable it for images with a
+user still gets a random password. This also applies to the *users* directive of
+a cloud-config, see :ref:`cloud-config`. Do not enable it for images with a
 well-known password: every instance would keep it.
 
 Config options:

@@ -31,6 +31,10 @@ LOG = oslo_logging.getLogger(__name__)
 class UsersPlugin(base.BaseCloudConfigPlugin):
     """Creates users given in the cloud-config format."""
 
+    @staticmethod
+    def _split_names(names):
+        return [name.strip() for name in names.split(',') if name.strip()]
+
     def _get_groups(self, data):
         """Retuns all the group names that the user should be added to.
 
@@ -40,17 +44,27 @@ class UsersPlugin(base.BaseCloudConfigPlugin):
         primary_group = data.get('primary_group', None)
         user_groups = []
         if isinstance(groups, str):
-                user_groups.extend(groups.split(', '))
+                user_groups.extend(self._split_names(groups))
         elif isinstance(groups, (list, tuple)):
                 user_groups.extend(groups)
         if isinstance(primary_group, str):
-                user_groups.extend(primary_group.split(', '))
+                user_groups.extend(self._split_names(primary_group))
         elif isinstance(primary_group, (list, tuple)):
                 user_groups.extend(primary_group)
         return user_groups
 
-    def _get_password(self, data, osutils):
+    @staticmethod
+    def _get_provided_password(data):
         password = data.get('passwd', None)
+        if not password:
+            password = data.get('plain_text_passwd', None)
+            if password:
+                # YAML reads an unquoted password with only digits as a number
+                password = str(password)
+        return password
+
+    def _get_password(self, data, osutils):
+        password = self._get_provided_password(data)
         max_size = osutils.get_maximum_password_length()
 
         if password and len(password) > max_size:
@@ -104,10 +118,17 @@ class UsersPlugin(base.BaseCloudConfigPlugin):
                     "or create_home are set")
 
             groups = self._get_groups(item)
+            keep_password = False
 
             if osutils.user_exists(user_name):
                 LOG.warning("User '%s' already exists " % user_name)
-                osutils.set_user_password(user_name, password)
+                keep_password = (CONF.keep_existing_password and
+                                 not self._get_provided_password(item))
+                if keep_password:
+                    LOG.info('No password provided, keeping the password of '
+                             'the existing user "%s"', user_name)
+                else:
+                    osutils.set_user_password(user_name, password)
             else:
                 osutils.create_user(user_name, password)
 
@@ -122,7 +143,9 @@ class UsersPlugin(base.BaseCloudConfigPlugin):
                     LOG.exception('Cannot add user "%s" to group "%s"' %
                                   (user_name, group))
 
-            if not user_disabled and should_create_home:
+            # The logon needs the password, which is not known if it was kept
+            if (not user_disabled and should_create_home and
+                    not keep_password):
                 self._create_user_logon(user_name, password, osutils)
 
             if public_keys:
