@@ -669,7 +669,8 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
                                             gateway=None,
                                             expected_gateway=None,
                                             expected_routes=(),
-                                            route_side_effect=None):
+                                            route_side_effect=None,
+                                            replace_existing=True):
         conn = self._wmi_mock.WMI.return_value
         conn.MSFT_NetRoute.create.side_effect = route_side_effect
         if ipv6:
@@ -703,18 +704,22 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self._winutils.set_static_network_config(
             mock.sentinel.nick_name, mock.sentinel.address,
             mock.sentinel.prefix_len_or_netmask, gateway,
-            [mock.sentinel.dns])
+            [mock.sentinel.dns], replace_existing=replace_existing)
 
         mock_fix_network_adapter_dhcp.assert_called_once_with(
             mock.sentinel.nick_name, False, family)
 
-        conn.MSFT_NetIPAddress.assert_called_once_with(
-            AddressFamily=family, InterfaceAlias=mock.sentinel.nick_name)
-        existing_adapter.Delete_.assert_called_once_with()
+        if replace_existing:
+            conn.MSFT_NetIPAddress.assert_called_once_with(
+                AddressFamily=family, InterfaceAlias=mock.sentinel.nick_name)
+            existing_adapter.Delete_.assert_called_once_with()
 
-        conn.MSFT_NetRoute.assert_called_once_with(
-            AddressFamily=family, InterfaceAlias=mock.sentinel.nick_name)
-        existing_route.Delete_.assert_called_once_with()
+            conn.MSFT_NetRoute.assert_called_once_with(
+                AddressFamily=family, InterfaceAlias=mock.sentinel.nick_name)
+            existing_route.Delete_.assert_called_once_with()
+        else:
+            existing_adapter.Delete_.assert_not_called()
+            existing_route.Delete_.assert_not_called()
 
         ip_network = netaddr.IPNetwork(
             u"%s/%s" % (
@@ -848,6 +853,9 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
 
     def test_set_static_network_config_no_gateway(self):
         self._test_set_static_network_config()
+
+    def test_set_static_network_config_keep_existing(self):
+        self._test_set_static_network_config(replace_existing=False)
 
     def test_set_static_network_config_ipv4_gateway_off_subnet(self):
         self._test_set_static_network_config(

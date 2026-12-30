@@ -258,6 +258,8 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         reboot_required = False
         ipv4_ns, ipv6_ns = NetworkConfigPlugin._get_default_dns_nameservers(
             network_details)
+        # Default gateway of each configured (link, IP version)
+        gateways = {}
 
         for net in network_details.networks:
             ip_address, prefix_len = net.address_cidr.split("/")
@@ -273,6 +275,22 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             if default_gw_route:
                 gateway = default_gw_route[0].gateway
 
+            # The first address of a link and IP version replaces the existing
+            # configuration, the other ones are added to it.
+            gateway_key = (net.link, expected_version)
+            replace_existing = gateway_key not in gateways
+            current_gateway = gateways.get(gateway_key)
+            if current_gateway and gateway:
+                if gateway != current_gateway:
+                    LOG.warning(
+                        "Ignoring gateway %(gateway)s of address %(ip)s: "
+                        "network adapter \"%(name)s\" already uses "
+                        "%(current)s",
+                        {"gateway": gateway, "ip": ip_address,
+                         "name": net.link, "current": current_gateway})
+                gateway = None
+            gateways[gateway_key] = current_gateway or gateway
+
             nameservers = net.dns_nameservers
             if not nameservers:
                 if netaddr.valid_ipv6(ip_address):
@@ -287,7 +305,8 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 {"name": net.link, "ip": ip_address, "prefix_len": prefix_len,
                  "gateway": gateway, "dns": nameservers})
             reboot = osutils.set_static_network_config(
-                net.link, ip_address, prefix_len, gateway, nameservers)
+                net.link, ip_address, prefix_len, gateway, nameservers,
+                replace_existing=replace_existing)
             reboot_required = reboot or reboot_required
 
         return reboot_required

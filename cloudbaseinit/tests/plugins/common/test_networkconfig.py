@@ -474,7 +474,7 @@ class TestNetworkConfigPlugin(unittest.TestCase):
             expected_gateway = None
         mock_os_utils.set_static_network_config.assert_called_once_with(
             mock.sentinel.link_id1, ip_address, prefix_len,
-            expected_gateway, expected_dns_list)
+            expected_gateway, expected_dns_list, replace_existing=True)
 
     def test_execute_network_details_v2(self):
         self._test_execute_network_details_v2()
@@ -541,10 +541,12 @@ class TestNetworkConfigPlugin(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         # IPv4 address should get IPv4 gateway
         self.assertEqual(calls[0], mock.call(
-            "eth0", "10.0.0.1", "32", "169.254.0.1", ["1.1.1.1"]))
+            "eth0", "10.0.0.1", "32", "169.254.0.1", ["1.1.1.1"],
+            replace_existing=True))
         # IPv6 address should get IPv6 gateway
         self.assertEqual(calls[1], mock.call(
-            "eth0", "2001:db8::1", "96", "fe80::1", ["1.1.1.1"]))
+            "eth0", "2001:db8::1", "96", "fe80::1", ["1.1.1.1"],
+            replace_existing=True))
 
     @mock.patch("cloudbaseinit.osutils.factory.get_os_utils")
     def _execute_nocloud(self, network_config, mock_get_os_utils):
@@ -599,7 +601,8 @@ class TestNetworkConfigPlugin(unittest.TestCase):
                   - '192.0.2.53'
             """)
         mock_os_utils.set_static_network_config.assert_called_once_with(
-            "eth0", "192.0.2.10", "24", "192.0.2.1", ["192.0.2.53"])
+            "eth0", "192.0.2.10", "24", "192.0.2.1", ["192.0.2.53"],
+            replace_existing=True)
 
     def _test_execute_nocloud_v2_dual_stack(self, gateways):
         mock_os_utils = self._execute_nocloud("""
@@ -614,8 +617,10 @@ class TestNetworkConfigPlugin(unittest.TestCase):
                 %s
             """ % gateways)
         self.assertEqual(
-            [mock.call("eth0", "192.0.2.10", "24", "192.0.2.1", []),
-             mock.call("eth0", "2001:db8::10", "64", "2001:db8::1", [])],
+            [mock.call("eth0", "192.0.2.10", "24", "192.0.2.1", [],
+                       replace_existing=True),
+             mock.call("eth0", "2001:db8::10", "64", "2001:db8::1", [],
+                       replace_existing=True)],
             mock_os_utils.set_static_network_config.call_args_list)
 
     def test_execute_nocloud_v2_gateway4_gateway6(self):
@@ -633,3 +638,63 @@ class TestNetworkConfigPlugin(unittest.TestCase):
                   - to: "%s"
                     via: "2001:db8::1"
                 """ % (ipv4, ipv6))
+
+    def test_execute_nocloud_v2_multiple_addresses(self):
+        mock_os_utils = self._execute_nocloud("""
+            version: 2
+            ethernets:
+              eth0:
+                match:
+                  macaddress: "52:54:00:00:00:01"
+                addresses:
+                  - "192.0.2.10/24"
+                  - "2001:db8::10/64"
+                  - "192.0.2.11/24"
+                gateway4: 192.0.2.1
+              eth1:
+                match:
+                  macaddress: "52:54:00:00:00:02"
+                addresses:
+                  - "198.51.100.10/24"
+            """)
+        self.assertEqual(
+            [mock.call("eth0", "192.0.2.10", "24", "192.0.2.1", [],
+                       replace_existing=True),
+             mock.call("eth0", "2001:db8::10", "64", None, [],
+                       replace_existing=True),
+             mock.call("eth0", "192.0.2.11", "24", None, [],
+                       replace_existing=False),
+             mock.call("eth1", "198.51.100.10", "24", None, [],
+                       replace_existing=True)],
+            mock_os_utils.set_static_network_config.call_args_list)
+
+    def test_execute_nocloud_v1_multiple_gateways(self):
+        with testutils.LogSnatcher('cloudbaseinit.plugins.'
+                                   'common.networkconfig') as snatcher:
+            mock_os_utils = self._execute_nocloud("""
+                version: 1
+                config:
+                - type: physical
+                  name: eth0
+                  mac_address: "52:54:00:00:00:01"
+                  subnets:
+                  - type: static
+                    address: 192.0.2.10/24
+                  - type: static
+                    address: 198.51.100.10/24
+                    gateway: 198.51.100.1
+                  - type: static
+                    address: 203.0.113.10/24
+                    gateway: 203.0.113.1
+                """)
+        self.assertEqual(
+            [mock.call("eth0", "192.0.2.10", "24", None, [],
+                       replace_existing=True),
+             mock.call("eth0", "198.51.100.10", "24", "198.51.100.1", [],
+                       replace_existing=False),
+             mock.call("eth0", "203.0.113.10", "24", None, [],
+                       replace_existing=False)],
+            mock_os_utils.set_static_network_config.call_args_list)
+        self.assertTrue(any(
+            "Ignoring gateway" in line and "203.0.113.1" in line
+            for line in snatcher.output))
