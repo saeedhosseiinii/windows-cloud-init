@@ -59,6 +59,16 @@ class SSHUtilsTests(unittest.TestCase):
         self._assert_file(self._user_keys_path, b'key1\nkey2\n')
         self.assertFalse(os.path.exists(self._ssh_dir))
 
+    def test_set_public_keys_text(self):
+        for public_keys, expected_content in (
+                ('ssh-rsa key1', b'ssh-rsa key1\n'),
+                ('ssh-rsa key1\nssh-rsa key2\n',
+                 b'ssh-rsa key1\nssh-rsa key2\n')):
+            self._set_public_keys(public_keys)
+
+            self._assert_file(self._user_keys_path, expected_content)
+            self._assert_file(self._admin_keys_path, expected_content)
+
     def test_set_public_keys_admin(self):
         self._set_public_keys(['key1', 'key2'])
 

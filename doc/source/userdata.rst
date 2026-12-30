@@ -95,6 +95,8 @@ enclosing tags like in this example:
 .. note:: http://docs.aws.amazon.com/AWSEC2/latest/WindowsGuide/UsingConfig_WinAMI.html
 
 
+.. _cloud-config:
+
 Cloud config
 ------------
 
@@ -164,7 +166,9 @@ The following cloud-config directives are supported:
 
 * set_hostname - Override the already default set hostname value (taken from metadata).
 
-    If the hostname is changed, a reboot will be required.
+    If the hostname is changed, a reboot will be required. The other directives
+    are still executed before the reboot, and the whole cloud-config is executed
+    again after it, so the *runcmd* commands must be safe to repeat.
 
     *Example:*
 
@@ -180,6 +184,8 @@ The following cloud-config directives are supported:
         <group_name>: [<user1>, <user2>]
 
     The list of users can be empty, when creating a group without members.
+    As in *cloud-init*, the groups can also be defined as a map, and a single
+    user as a string.
 
     *Example:*
 
@@ -197,19 +203,28 @@ The following cloud-config directives are supported:
         1. name - The username (required string).
         2. gecos - the user description.
         3. primary_group - the user's primary group.
-        4. groups - the user's groups. On Windows, primary_group and groups are concatenated.
+        4. groups - the user's groups, as a list or as a comma separated string.
+           On Windows, primary_group and groups are concatenated.
         5. passwd - the user's password. On Linux, the password is a hashed string,
-           whereas on Windows the password is a plaintext string.
-           If the password is not defined, a random password will be set.
-        6. inactive - boolean value, defaults to False. If set to True, the user will
+           whereas on Windows the password is a plaintext string: a hash would become
+           the password itself. It is also set for a user that already exists.
+           If the password is not defined, a random password will be set, unless the
+           user already exists and `change_only_provided_settings` is set to True.
+        6. plain_text_passwd - the user's password as a plaintext string, as in
+           *cloud-init*. It is used only if `passwd` is not defined. Use quotes if the
+           password has only digits.
+        7. inactive - boolean value, defaults to False. If set to True, the user will
            be disabled. This requires `no_create_home` to be set to True and
            `ssh_authorized_keys` to be missing, otherwise the user is not created.
-        7. expiredate - a string in the format <year>-<month>-<day>. Example: 2020-10-01.
-        8. ssh_authorized_keys - a list of SSH public keys, that will be set in
+           On Linux, it is instead the number of days until an expired password
+           disables the user.
+        8. expiredate - a string in the format <year>-<month>-<day>. Example: '2030-10-01'.
+           The quotes are required, a date without quotes is ignored.
+        9. ssh_authorized_keys - a list of SSH public keys, that will be set in
            ~/.ssh/authorized_keys. For the members of the local Administrators group,
            they are also added to %ProgramData%\\ssh\\administrators_authorized_keys.
-        9. no_create_home - boolean value, defaults to False. If set to True, the profile
-           of the user is not created, unless `ssh_authorized_keys` is set.
+        10. no_create_home - boolean value, defaults to False. If set to True, the profile
+            of the user is not created, unless `ssh_authorized_keys` is set.
 
     *Example:*
 
@@ -225,7 +240,7 @@ The following cloud-config directives are supported:
             groups: cloud-users
             passwd: StrongPassw0rd
             inactive: False
-            expiredate: 2020-10-01
+            expiredate: '2030-10-01'
             ssh_authorized_keys:
               - ssh-rsa AAAB...byV
               - ssh-rsa AAAB...ctV
@@ -276,7 +291,8 @@ to filter or to change the order of the cloud config plugins.
 
 The execution of set_hostname or runcmd can request a reboot if needed. The reboot
 is performed at the end of the cloud-config execution (after all the directives have been
-executed).
+executed). If set_hostname changed the hostname, all the directives are executed again
+after the reboot.
 
 
 

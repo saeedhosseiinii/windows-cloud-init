@@ -205,6 +205,18 @@ class TestExecCmd(unittest.TestCase):
     def test_process_ec2_order(self, _):
         self._test_process_ec2()
 
+    def test_command_executor_exit_codes(self, _):
+        for exit_codes, expected in (
+                ((), 0), ((0,), 0), ((5,), 5), ((0, 5), 5), ((1, 1), 2),
+                ((1001,), 1001), ((0, 1002), 1002), ((1001, 1001), 1001),
+                ((1001, 1002), 1003), ((1003, 1001, 0), 1003),
+                ((1, 1001), 1001), ((1001, 1), 1001)):
+            executor = execcmd.CommandExecutor(
+                [mock.Mock(return_value=(b'', b'', exit_code))
+                 for exit_code in exit_codes])
+            self.assertEqual((expected, exit_codes),
+                             (executor()[2], exit_codes))
+
     @testutils.ConfPatcher('retry_interrupted_scripts', True)
     @mock.patch('time.monotonic')
     @mock.patch('time.sleep')

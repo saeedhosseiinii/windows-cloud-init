@@ -34,6 +34,13 @@ DEFAULT_GATEWAY_CIDR_IPV4 = u"0.0.0.0/0"
 DEFAULT_GATEWAY_CIDR_IPV6 = u"::/0"
 
 
+def _get_list(value):
+    """Get a list from a list, from a text or from an empty value"""
+    if isinstance(value, str):
+        return value.replace(',', ' ').split()
+    return value or []
+
+
 class NoCloudNetworkConfigV1Parser(object):
     NETWORK_LINK_TYPE_PHY = 'physical'
     NETWORK_LINK_TYPE_BOND = 'bond'
@@ -112,10 +119,14 @@ class NoCloudNetworkConfigV1Parser(object):
                     )
                 )
 
+            dns_nameservers = subnet.get("dns_nameservers")
+            if isinstance(dns_nameservers, str):
+                dns_nameservers = _get_list(dns_nameservers)
+
             networks.append(network_model.Network(
                 link=link_name,
                 address_cidr=address_cidr,
-                dns_nameservers=subnet.get("dns_nameservers"),
+                dns_nameservers=dns_nameservers,
                 routes=routes
             ))
 
@@ -229,7 +240,7 @@ class NoCloudNetworkConfigV1Parser(object):
             links=[],
             networks=[],
             services=[network_model.NameServerService(
-                addresses=item.get('address', []),
+                addresses=_get_list(item.get('address')),
                 search=item.get('search')
             )]
         )
@@ -342,10 +353,9 @@ class NoCloudNetworkConfigV2Parser(object):
                 gateway=gateway)
             routes.append(route)
 
-        nameservers = item.get("nameservers", {})
-        nameserver_addresses = nameservers.get("addresses", []) \
-            if nameservers else []
-        searches = nameservers.get("search", [])
+        nameservers = item.get("nameservers") or {}
+        nameserver_addresses = _get_list(nameservers.get("addresses"))
+        searches = _get_list(nameservers.get("search"))
         service = network_model.NameServerService(
             addresses=nameserver_addresses,
             search=','.join(searches) if searches else None,
@@ -698,16 +708,28 @@ class NoCloudConfigDriveService(baseconfigdrive.BaseConfigDriveService):
     def get_instance_id(self):
         return self._get_meta_data().get('instance-id')
 
+    def _get_text(self, key):
+        """Get a value that YAML can read as a number, as it was written."""
+        value = self._get_meta_data().get(key)
+        if value and isinstance(value, (int, float)):
+            meta_data = serialization.parse_as_text(
+                self._get_cache_data(self._metadata_file, decode=True))
+            value = str(meta_data.get(key, value))
+        return value
+
     def get_admin_username(self):
-        return self._get_meta_data().get('admin-username')
+        return self._get_text('admin-username')
 
     def get_admin_password(self):
-        return self._get_meta_data().get('admin-password')
+        return self._get_text('admin-password')
 
     def get_public_keys(self):
         raw_ssh_keys = self._get_meta_data().get('public-keys')
         if not raw_ssh_keys:
             return []
+
+        if isinstance(raw_ssh_keys, str):
+            return raw_ssh_keys.splitlines()
 
         if isinstance(raw_ssh_keys, list):
             return raw_ssh_keys
@@ -716,7 +738,9 @@ class NoCloudConfigDriveService(baseconfigdrive.BaseConfigDriveService):
         for value in raw_ssh_keys.values():
             if isinstance(value, str):
                 keys.append(value)
-            else:
+            elif isinstance(value, list):
+                keys.extend(value)
+            elif value:
                 keys.append(value.get('openssh-key'))
         return keys
 

@@ -131,12 +131,16 @@ def parse(data):
     LOG.info("Parsing Debian config...\n%s", data)
     nics = []    # list of NetworkDetails objects
     lo_dnsns = None    # nameservers set on the loopback stanza
+    dnsns6 = {}    # nameservers set on the v6 halves, by NIC name
     for lines_pair in _get_iface_blocks(data):
         iface = IFACE_TEMPLATE.copy()
         for lines, use_proxy in zip(lines_pair, (False, True)):
             for line in lines:
                 for field, value in _get_field(line):
                     if use_proxy:
+                        if field == DNSNS and value != "None":
+                            dnsns6.setdefault(iface[NAME], []).extend(
+                                DETAIL_PREPROCESS[DNSNS](value))
                         field = V6_PROXY.get(field)
                         if not field:
                             continue
@@ -152,4 +156,7 @@ def parse(data):
     if lo_dnsns:
         nics = [nic if nic.dnsnameservers else
                 nic._replace(dnsnameservers=lo_dnsns) for nic in nics]
-    return nics
+    return [nic if nic.name not in dnsns6 else
+            nic._replace(dnsnameservers=list(dict.fromkeys(
+                (nic.dnsnameservers or []) + dnsns6[nic.name])))
+            for nic in nics]

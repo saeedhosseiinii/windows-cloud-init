@@ -54,3 +54,12 @@ class SerializationUtilsTests(unittest.TestCase):
     def test_parse_network_config(self, stream, expected_parsed_output):
         self.assertEqual(expected_parsed_output,
                          serialization.parse_network_config(stream))
+
+    @ddt.data((b'pass: 0123', {"pass": "0123"}),
+              (b'pass: 1.10', {"pass": "1.10"}),
+              (b'pass: yes', {"pass": "yes"}),
+              (b'{"pass": 123}', {"pass": 123}))
+    @ddt.unpack
+    def test_parse_as_text(self, stream, expected_parsed_output):
+        self.assertEqual(expected_parsed_output,
+                         serialization.parse_as_text(stream))

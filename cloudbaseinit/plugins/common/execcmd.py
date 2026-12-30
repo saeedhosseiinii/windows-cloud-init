@@ -300,6 +300,7 @@ class CommandExecutor(object):
         out_total = []
         err_total = []
         ret_total = 0
+        ret_flags = 0
         for command in self._commands:
             out = err = b""
             ret_val = 0
@@ -314,10 +315,13 @@ class CommandExecutor(object):
                 out_total.append(out)
                 err_total.append(err)
                 ret_total += ret_val
+                if RET_START <= ret_val <= RET_END:
+                    # Bit flags, as used by `get_plugin_return_value`
+                    ret_flags |= ret_val
         return (
             self.SEP.join(out_total),
             self.SEP.join(err_total),
-            ret_total
+            ret_flags or ret_total
         )
 
     __call__ = execute

@@ -168,3 +168,42 @@ class TestInterfacesParser(unittest.TestCase):
             ("eth1", None, "2001:db8:11::10", "64", None,
              None, None, None),
         ], found)
+
+    def _test_parse_inet6_dns(self, expected_dns, dns=None, dns6=None,
+                              lo_dns=None):
+        lines = ["iface lo inet loopback"]
+        for stanza, stanza_dns in (
+                (["iface eth0 inet static", "address 192.0.2.10",
+                  "netmask 255.255.255.0"], dns),
+                (["iface eth0 inet6 static", "address 2001:db8:10::10",
+                  "netmask 64"], dns6)):
+            lines += stanza
+            if stanza_dns:
+                lines.append("dns-nameservers " + stanza_dns)
+        if lo_dns:
+            lines.insert(1, "dns-nameservers " + lo_dns)
+
+        nics = debiface.parse("\n".join(lines))
+
+        self.assertEqual([expected_dns], [nic.dnsnameservers for nic in nics])
+
+    def test_parse_inet6_dns(self):
+        self._test_parse_inet6_dns(
+            ["192.0.2.53", "2001:db8::53"],
+            dns="192.0.2.53", dns6="2001:db8::53")
+
+    def test_parse_inet6_dns_only(self):
+        self._test_parse_inet6_dns(["2001:db8::53"], dns6="2001:db8::53")
+
+    def test_parse_inet6_dns_duplicates(self):
+        self._test_parse_inet6_dns(
+            ["192.0.2.53", "2001:db8::53", "2001:db8::54"],
+            dns="192.0.2.53 2001:db8::53", dns6="2001:db8::53 2001:db8::54")
+
+    def test_parse_inet6_dns_keeps_loopback_dns(self):
+        self._test_parse_inet6_dns(
+            ["192.0.2.53", "2001:db8::53"],
+            lo_dns="192.0.2.53", dns6="2001:db8::53")
+
+    def test_parse_inet6_dns_none(self):
+        self._test_parse_inet6_dns(None, dns6="None")

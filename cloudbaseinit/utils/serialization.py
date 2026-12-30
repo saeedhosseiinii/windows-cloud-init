@@ -52,6 +52,15 @@ def parse_json_yaml(raw_data, loader=None):
             raise YamlParserConfigError("Invalid yaml data provided.")
 
 
+def parse_as_text(raw_data):
+    """Parse data without converting the scalars of a yaml document
+
+    An unquoted 0123 is the number 83 in YAML, here it stays "0123".
+    """
+    return parse_json_yaml(
+        raw_data, loader=getattr(yaml, 'CBaseLoader', yaml.BaseLoader))
+
+
 def parse_network_config(raw_data):
     """Parse a network config, see :class:`~_NetworkConfigLoader`"""
     return parse_json_yaml(raw_data, loader=_NetworkConfigLoader)

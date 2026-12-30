@@ -179,7 +179,8 @@ when the user is never forced to change the password.
 
 If the metadata source can not receive the generated password, nobody knows it.
 With `change_only_provided_settings` the password of an existing user is not
-changed when no password is provided, see :ref:`provided_settings`.
+changed when no password is provided, see :ref:`provided_settings`. This also
+applies to the *users* directive of a cloud-config, see :ref:`cloud-config`.
 
 Config options:
 

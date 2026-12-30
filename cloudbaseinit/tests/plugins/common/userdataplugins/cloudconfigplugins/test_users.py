@@ -38,6 +38,87 @@ class UsersPluginTests(unittest.TestCase):
         res = self.users_plugin._get_groups(fake_data)
         self.assertEqual(res, ['fake1', 'fake2', 'fake3'])
 
+    def test__get_groups_text(self):
+        for groups, expected in (('a,b', ['a', 'b']), ('a ,  b,', ['a', 'b']),
+                                 ('a b', ['a b']), ('', []),
+                                 (['a', 'b'], ['a', 'b'])):
+            for key in ('groups', 'primary_group'):
+                self.assertEqual(
+                    expected, self.users_plugin._get_groups({key: groups}))
+
+    def test__get_password_plain_text_passwd(self):
+        mock_os_utils = mock.MagicMock()
+        mock_os_utils.get_maximum_password_length.return_value = 10
+        mock_os_utils.generate_random_password.return_value = 'random'
+        for data, expected in (
+                ({'plain_text_passwd': 'plain'}, 'plain'),
+                ({'plain_text_passwd': 123456}, '123456'),
+                ({'plain_text_passwd': 'plain', 'passwd': None}, 'plain'),
+                ({'plain_text_passwd': 'plain', 'passwd': 'first'}, 'first'),
+                ({'plain_text_passwd': None}, 'random')):
+            self.assertEqual(
+                expected, self.users_plugin._get_password(data, mock_os_utils))
+
+    def test__get_password_plain_text_passwd_too_long(self):
+        mock_os_utils = mock.MagicMock()
+        mock_os_utils.get_maximum_password_length.return_value = 4
+        with self.assertRaisesRegex(Exception, 'more than 4 characters'):
+            self.users_plugin._get_password({'plain_text_passwd': 'plain'},
+                                            mock_os_utils)
+
+    @mock.patch(MODPATH + '.UsersPlugin._create_user_logon')
+    @mock.patch('cloudbaseinit.plugins.common.sshutils.set_public_keys')
+    def _test__create_user_existing(self, mock_set_ssh_keys, mock_user_logon,
+                                    keep_existing_password, user_exists=True,
+                                    password_data=None,
+                                    expected_password=None):
+        fake_user = {'name': 'fake_user', 'groups': 'test',
+                     'ssh_authorized_keys': ['key']}
+        fake_user.update(password_data or {})
+        mock_os_utils = mock.MagicMock()
+        mock_os_utils.get_maximum_password_length.return_value = 20
+        mock_os_utils.generate_random_password.return_value = 'random'
+        mock_os_utils.user_exists.return_value = user_exists
+
+        with testutils.ConfPatcher('change_only_provided_settings',
+                                   keep_existing_password):
+            self.users_plugin._create_user(fake_user, mock_os_utils)
+
+        set_password = (mock_os_utils.set_user_password if user_exists else
+                        mock_os_utils.create_user)
+        if expected_password:
+            set_password.assert_called_once_with(
+                'fake_user', expected_password)
+            mock_user_logon.assert_called_once_with(
+                'fake_user', expected_password, mock_os_utils)
+        else:
+            set_password.assert_not_called()
+            mock_user_logon.assert_not_called()
+        mock_os_utils.set_user_info.assert_called_once_with(
+            'fake_user', full_name=None, expire_interval=None, disabled=False)
+        mock_os_utils.add_user_to_local_group.assert_called_once_with(
+            'fake_user', 'test')
+        mock_set_ssh_keys.assert_called_once_with(
+            'fake_user', ['key'], mock_os_utils)
+
+    def test__create_user_existing(self):
+        self._test__create_user_existing(
+            keep_existing_password=False, expected_password='random')
+
+    def test__create_user_existing_keep_password(self):
+        self._test__create_user_existing(keep_existing_password=True)
+
+    def test__create_user_existing_keep_password_provided(self):
+        for key in ('passwd', 'plain_text_passwd'):
+            self._test__create_user_existing(
+                keep_existing_password=True, password_data={key: 'Passw0rd'},
+                expected_password='Passw0rd')
+
+    def test__create_user_new_keep_password(self):
+        self._test__create_user_existing(
+            keep_existing_password=True, user_exists=False,
+            expected_password='random')
+
     def test__get_password(self):
         fake_password = 'Passw0rd'
         fake_data = {"passwd": fake_password}

@@ -147,7 +147,8 @@ class GlobalOptions(conf_base.Options):
             cfg.BoolOpt(
                 'change_only_provided_settings', default=False,
                 help='Do not change what the metadata does not provide. '
-                     'Without a password, an existing user keeps its own one. '
+                     'Without a password, an existing user keeps its own one, '
+                     'also in the "users" of a cloud-config. '
                      'Without a user name, a password and public keys, no '
                      'user is created or changed. Without WinRM listeners, '
                      'WinRM is not configured. Do not enable it for images '
