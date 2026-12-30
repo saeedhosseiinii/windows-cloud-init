@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
-    <Binary Id="ActionsCommon" SourceFile="Actions\Common.js" />
-    <Binary Id="GenericActions" SourceFile="Actions\GenericActions.js" />
-    <Binary Id="PythonActions" SourceFile="Actions\PythonActions.js" />
-    <Binary Id="ConfFileActions" SourceFile="Actions\ConfFileActions.js" />
-    <Binary Id="ConfigDlgActions" SourceFile="Actions\ConfigDlgActions.js" />
-    <Binary Id="SysprepActions" SourceFile="Actions\SysprepActions.js" />
-    <Binary Id="UserActions" SourceFile="Actions\UserActions.js" />
+    <Binary Id="GenericActions" SourceFile="$(var.ActionsPath)\GenericActions.js" />
+    <Binary Id="PythonActions" SourceFile="$(var.ActionsPath)\PythonActions.js" />
+    <Binary Id="ConfFileActions" SourceFile="$(var.ActionsPath)\ConfFileActions.js" />
+    <Binary Id="ConfigDlgActions" SourceFile="$(var.ActionsPath)\ConfigDlgActions.js" />
+    <Binary Id="SysprepActions" SourceFile="$(var.ActionsPath)\SysprepActions.js" />
+    <Binary Id="UserActions" SourceFile="$(var.ActionsPath)\UserActions.js" />
     <Binary Id="UtilsActionsDLL" SourceFile="Binaries\$(var.Platform)\UtilsActions.dll" />
 
     <CustomAction Id="GenerateRandomPassword"
@@ -26,15 +25,6 @@
     <CustomAction Id="AssignUserRights_Prop" Return="check" Property="AssignUserRights" Value="Cloudbase-Init|[SERVICE_USER_RIGHTS]" />
     <CustomAction Id="AssignUserRights" BinaryKey="UtilsActionsDLL" DllEntry="AssignUserRightsAction" Execute="deferred" Return="check" Impersonate="no" />
 
-    <CustomAction Id="CreateCommonIncludeFile"
-                  BinaryKey="ActionsCommon"
-                  JScriptCall="createCommonIncludeFileAction" />
-
-    <CustomAction Id="DeleteCommonIncludeFile"
-              BinaryKey="ActionsCommon"
-              JScriptCall="deleteCommonIncludeFileAction"
-              Execute="deferred" Return="check" Impersonate="no" />
-
     <CustomAction Id="InitConfigDlg"
                   BinaryKey="ConfigDlgActions"
                   JScriptCall="initConfigDlgAction" />
@@ -45,7 +35,7 @@
               JScriptCall="updatePythonShellInScriptsAction" Execute="deferred" Return="check" Impersonate="no" />
 
     <CustomAction Id="GenerateCloudbaseInitConfFile_Prop" Return="check" Property="GenerateCloudbaseInitConfFile"
-                  Value="[CLOUDBASEINITCONFFOLDER]|[BINFOLDER]|[LOGFOLDER]|[USERNAME]|[INJECTMETADATAPASSWORD]|[USERGROUPS]|[LOGGINGSERIALPORTNAME]|[MAAS_METADATA_URL]|[MAAS_OAUTH_CONSUMER_KEY]|[MAAS_OAUTH_CONSUMER_SECRET]|[MAAS_OAUTH_TOKEN_KEY]|[MAAS_OAUTH_TOKEN_SECRET]|[LOCALSCRIPTSFOLDER]" />
+                  Value="[CLOUDBASEINITCONFFOLDER]|[BINFOLDER]|[LOGFOLDER]|[USERNAME]|[INJECTMETADATAPASSWORD]|[USERGROUPS]|[LOGGINGSERIALPORTNAME]|[MAAS_METADATA_URL]|[MAAS_OAUTH_CONSUMER_KEY]|[MAAS_OAUTH_CONSUMER_SECRET]|[MAAS_OAUTH_TOKEN_KEY]|[MAAS_OAUTH_TOKEN_SECRET]|[LOCALSCRIPTSFOLDER]|[OVERWRITE_CONFIG]" />
     <CustomAction Id="GenerateCloudbaseInitConfFile"
               BinaryKey="ConfFileActions"
               JScriptCall="writeCloudbaseInitConfFileAction" Execute="deferred" Return="check" Impersonate="no" />

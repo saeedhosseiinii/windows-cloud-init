@@ -1,18 +1,16 @@
 // Copyright (c) 2012 Cloudbase Solutions Srl. All rights reserved.
 
-// Begin common utils (as there's no practival way to include a separate script)
+// Common.js is put in front of this file by the build.
 
-// Awful workaround to include common js features
-var commonIncludeFileName = "82311161-875A-4587-A86C-9784581D8F56.js";
-function loadCommonIncludeFile(fileName) {
-    var shell = new ActiveXObject("WScript.Shell");
-    var windir = shell.ExpandEnvironmentStrings("%WINDIR%");
-    var path = windir + "\\Temp\\" + fileName;
+// An upgrade has to keep the options that are already there.
+function writeNewConfigFile(path, overwrite, configSections) {
     var fso = new ActiveXObject("Scripting.FileSystemObject");
-    return fso.OpenTextFile(path, 1).ReadAll();
+    if (fso.FileExists(path) && !overwrite) {
+        logMessage("Keeping the existing file " + path);
+        return;
+    }
+    writeConfigFile(path, configSections);
 }
-eval(loadCommonIncludeFile(commonIncludeFileName));
-// End workaround
 
 function writeCloudbaseInitConfFileAction() {
     try {
@@ -34,6 +32,7 @@ function writeCloudbaseInitConfFileAction() {
         var maasOAuthTokenKey = trim(data[i++]);
         var maasOAuthTokenSecret = trim(data[i++]);
         var localScriptsFolder = trim(data[i++]);
+        var overwriteConfig = trim(data[i++]) == "1";
 
         var cloudbaseInitConfFile = cloudbaseInitConfFolder + "cloudbase-init.conf";
 
@@ -62,7 +61,7 @@ function writeCloudbaseInitConfFileAction() {
             "mtu_use_dhcp_config": true,
             "ntp_use_dhcp_config": true,
             "local_scripts_path": localScriptsFolder,
-            "check_latest_version": true
+            "check_latest_version": false
         };
 
         if (maasMetadataUrl) {
@@ -74,7 +73,7 @@ function writeCloudbaseInitConfFileAction() {
             config["maas_oauth_token_secret"] = maasOAuthTokenSecret;
         }
 
-        writeConfigFile(cloudbaseInitConfFile, { "DEFAULT": config });
+        writeNewConfigFile(cloudbaseInitConfFile, overwriteConfig, { "DEFAULT": config });
 
         var cloudbaseInitConfFileUnattend = cloudbaseInitConfFolder + "cloudbase-init-unattend.conf";
 
@@ -86,9 +85,8 @@ function writeCloudbaseInitConfFileAction() {
         config["allow_reboot"] = false;
         config["stop_service_on_exit"] = false;
         config["log_file"] = "cloudbase-init-unattend.log";
-        config["check_latest_version"] = false;
 
-        writeConfigFile(cloudbaseInitConfFileUnattend, { "DEFAULT": config });
+        writeNewConfigFile(cloudbaseInitConfFileUnattend, overwriteConfig, { "DEFAULT": config });
 
         return MsiActionStatus.Ok;
     }

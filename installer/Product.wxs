@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
-  <Product Id="{ED85F19F-057A-4EE6-BC8D-F576DEACE78D}" Name="Cloudbase-Init $(var.VersionStr)" Language="1033" Version="$(var.Version)" Manufacturer="Cloudbase Solutions Srl" UpgradeCode="BA8F3CDD-9340-4852-8515-CF0BD5CA20E3">
+  <Product Id="*" Name="windows-cloud-init $(var.VersionStr)" Language="1033" Version="$(var.Version)" Manufacturer="windows-cloud-init contributors" UpgradeCode="47E2FC76-630D-4E00-AA35-A1F7FF8E7523">
     <?include $(sys.CURRENTDIR)\Config.wxi?>
-    <Package InstallerVersion="301" Compressed="yes" InstallScope="perMachine" InstallPrivileges="elevated" Platform="$(var.Platform)"/>
+    <Package InstallerVersion="301" Compressed="yes" InstallScope="perMachine" InstallPrivileges="elevated" Platform="$(var.Platform)"
+             Comments="A fork of Cloudbase-Init. Not made or supported by Cloudbase Solutions." />
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of windows-cloud-init is already installed." />
+
+    <!-- The official Cloudbase-Init has the same service and folder, so it is replaced. -->
+    <Upgrade Id="BA8F3CDD-9340-4852-8515-CF0BD5CA20E3">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" OnlyDetect="no" Property="CLOUDBASEINITFOUND" />
+    </Upgrade>
+
     <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
 
     <?if $(var.Platform) = x64 ?>
@@ -46,7 +53,19 @@
     See: http://technet.microsoft.com/en-us/library/bb457125.aspx
     -->
     <Property Id="SERVICE_USER_RIGHTS" Value="SeAssignPrimaryTokenPrivilege" />
-    <Property Id="RUN_SERVICE_AS_LOCAL_SYSTEM" />
+    <Property Id="RUN_SERVICE_AS_LOCAL_SYSTEM" Secure="yes" />
+
+    <!-- An upgrade keeps the account of the service. -->
+    <Property Id="EXISTINGSERVICEACCOUNT" Secure="yes">
+      <RegistrySearch Id="ExistingServiceAccount" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\cloudbase-init"
+                      Name="ObjectName" Type="raw" Win64="$(var.Win64)" />
+    </Property>
+    <SetProperty Action="KeepLocalSystem" Id="RUN_SERVICE_AS_LOCAL_SYSTEM" Value="1" After="AppSearch" Sequence="first">
+      <![CDATA[EXISTINGSERVICEACCOUNT ~= "LocalSystem" AND NOT Installed]]>
+    </SetProperty>
+
+    <!-- An existing cloudbase-init.conf is kept, unless this is 1. -->
+    <Property Id="OVERWRITE_CONFIG" Secure="yes" />
 
     <UIRef Id="MyWixUI_FeatureTree" />
     <UIRef Id="WixUI_ErrorProgressText" />
@@ -61,34 +80,29 @@
     </SetProperty>
 
     <InstallExecuteSequence>
-      <Custom Action="CreateCommonIncludeFile" After="CostFinalize" />
-
       <Custom Action="GetAdministratorsGroup" After="CostFinalize" />
       <Custom Action="GenerateRandomPassword" After="CostFinalize" />
       <Custom Action="SetServiceUserCloudbaseInit" After="CostFinalize">NOT RUN_SERVICE_AS_LOCAL_SYSTEM</Custom>
       <Custom Action="SetServiceUserLocalSystem" After="CostFinalize">RUN_SERVICE_AS_LOCAL_SYSTEM</Custom>
 
       <Custom Action="UpdatePythonShellInScripts_Prop" After="CostFinalize" />
-      <Custom Action="UpdatePythonShellInScripts" Before="DeleteCommonIncludeFile">NOT Installed</Custom>
+      <Custom Action="UpdatePythonShellInScripts" Before="InstallFinalize">NOT Installed</Custom>
 
       <Custom Action="GenerateCloudbaseInitConfFile_Prop" After="SetUserGroupsAction" />
-      <Custom Action="GenerateCloudbaseInitConfFile" Before="DeleteCommonIncludeFile"><![CDATA[REMOVE <> "ALL"]]></Custom>
+      <Custom Action="GenerateCloudbaseInitConfFile" Before="InstallFinalize"><![CDATA[REMOVE <> "ALL"]]></Custom>
 
       <Custom Action="UpdateUnattendXmlAction_Prop" After="CostFinalize" />
-      <Custom Action="UpdateUnattendXmlAction" Before="DeleteCommonIncludeFile"><![CDATA[REMOVE <> "ALL"]]></Custom>
+      <Custom Action="UpdateUnattendXmlAction" Before="InstallFinalize"><![CDATA[REMOVE <> "ALL"]]></Custom>
 
       <Custom Action="AssignUserRights_Prop" After="CostFinalize" />
       <Custom Action="AssignUserRights" Before="InstallFinalize"><![CDATA[REMOVE <> "ALL" AND NOT RUN_SERVICE_AS_LOCAL_SYSTEM]]></Custom>
 
       <Custom Action="AddUserToWinlogonSpecialAccounts_Prop" After="CostFinalize" />
-      <Custom Action="AddUserToWinlogonSpecialAccounts" Before="DeleteCommonIncludeFile"><![CDATA[REMOVE <> "ALL"]]></Custom>
+      <Custom Action="AddUserToWinlogonSpecialAccounts" Before="InstallFinalize"><![CDATA[REMOVE <> "ALL"]]></Custom>
 
-      <Custom Action="DeleteCommonIncludeFile" Before="InstallFinalize" />
     </InstallExecuteSequence>
 
     <InstallUISequence>
-      <!-- Create the JS common include files for UI actions, note that this is not executed in unattended mode -->
-      <Custom Action="CreateCommonIncludeFile" Before="CostFinalize"></Custom>
       <Custom Action="GetAdministratorsGroup" After="CostFinalize" />
     </InstallUISequence>
   </Product>
