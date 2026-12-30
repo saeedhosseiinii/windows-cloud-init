@@ -41,6 +41,7 @@ These changes have an effect without any new option:
 | `change_only_provided_settings` | `false` | Keeps the password, the user and WinRM as they are if the metadata does not provide them |
 | `plugins_per_boot` | empty | Plugins that run at every boot |
 | `retry_interrupted_scripts` | `false` | Runs the scripts once more if a shutdown interrupted them |
+| `network_adapter_order` | `name` | `pci_location` matches `eth0`, `eth1` in metadata without MAC addresses by the place of the virtual hardware, not by the names in Windows. For the config drive of Proxmox VE |
 | `powershell_path` | empty | Another PowerShell, for example PowerShell 7 |
 
 The command `cloudbase-init --reset` removes the saved state, so everything runs again.
@@ -57,6 +58,8 @@ Network:
 - An adapter with IPv4 and IPv6 lost its IPv4 address
 - Dual stack with two gateways (#179, the DNS part is not confirmed)
 - Several addresses on one adapter: only the last one stayed
+- An address set on the wrong one of two adapters (config drive of Proxmox VE, with
+  `network_adapter_order = pci_location`)
 - A gateway outside the subnet, for example with a /32 address (#166)
 - Proxmox DNS servers written on the loopback interface (#56)
 - NoCloud: `ip=dhcp` and `ip6=auto` stopped the network plugin
@@ -115,9 +118,13 @@ Thanks to their authors.
   the next boot tries again.
 - With `on_change`, the update stops with an error if Windows still has an old route that is equal
   to the new one. This was seen once, on Server 2016, and could not be repeated.
-- A config drive of Proxmox VE has no MAC addresses. With two or more adapters, an address can be
-  set on the wrong adapter if Windows lists them in another order. The official version does the
-  same. A NoCloud drive (`citype=nocloud`) has the MAC addresses.
+- A config drive of Proxmox VE has no MAC addresses. Without `network_adapter_order = pci_location`,
+  an address can be set on the wrong one of two or more adapters, as in the official version.
+- With this option, the adapter `net0` has to exist. If a virtual machine has only `net1` and `net2`,
+  the address of `net1` is set on `net2`.
+- This option does not move addresses that are already on the wrong adapter, so set it before the
+  first boot. To repair a virtual machine, remove the old address and gateway from the wrong adapter
+  with `Remove-NetIPAddress` and `Remove-NetRoute`, and restart.
 - A config drive with two `iface` blocks for one adapter and IP version: only the last address
   is set.
 - After `on_change` is enabled, the service has to run once before the network changes.
