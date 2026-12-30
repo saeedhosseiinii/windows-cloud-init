@@ -993,18 +993,7 @@ class WindowsUtils(base.BaseOSUtils):
             adapter.Disable()
 
     @staticmethod
-    def _set_static_network_config(name, address, prefix_len, gateway):
-        if netaddr.valid_ipv6(address):
-            family = AF_INET6
-        else:
-            family = AF_INET
-
-        # This is needed to avoid the error:
-        # "Inconsistent parameters PolicyStore PersistentStore and
-        # Dhcp Enabled"
-        WindowsUtils._fix_network_adapter_dhcp(name, False, family)
-
-        conn = wmi.WMI(moniker='//./root/standardcimv2')
+    def _remove_static_network_config(conn, name, family):
         existing_addresses = conn.MSFT_NetIPAddress(
             AddressFamily=family, InterfaceAlias=name)
         for existing_address in existing_addresses:
@@ -1023,12 +1012,73 @@ class WindowsUtils(base.BaseOSUtils):
                 {"route": existing_route.DestinationPrefix, "name": name})
             existing_route.Delete_()
 
+    @staticmethod
+    def _set_static_network_config(name, address, prefix_len, gateway,
+                                   replace_existing=True):
+        if netaddr.valid_ipv6(address):
+            family = AF_INET6
+        else:
+            family = AF_INET
+
+        # This is needed to avoid the error:
+        # "Inconsistent parameters PolicyStore PersistentStore and
+        # Dhcp Enabled"
+        WindowsUtils._fix_network_adapter_dhcp(name, False, family)
+
+        conn = wmi.WMI(moniker='//./root/standardcimv2')
+        if replace_existing:
+            WindowsUtils._remove_static_network_config(conn, name, family)
+
+        ip_network = netaddr.IPNetwork(u"%s/%s" % (address, prefix_len))
+        gateway_ip = netaddr.IPAddress(gateway) if gateway else None
+        if gateway_ip and gateway_ip.version != ip_network.version:
+            LOG.warning(
+                "Ignoring gateway \"%(gateway)s\" on adapter \"%(name)s\": "
+                "its IP version does not match the address \"%(ip)s\"",
+                {"gateway": gateway, "name": name, "ip": address})
+            gateway = gateway_ip = None
+
+        # Windows refuses a DefaultGateway outside the address subnet, unless
+        # it is an IPv6 link-local address.
+        is_gateway_on_link = (
+            not gateway_ip or gateway_ip in ip_network or
+            (gateway_ip.version == 6 and gateway_ip.is_link_local()))
+
         conn.MSFT_NetIPAddress.create(
             AddressFamily=family, InterfaceAlias=name, IPAddress=address,
-            PrefixLength=prefix_len, DefaultGateway=gateway)
+            PrefixLength=prefix_len,
+            DefaultGateway=gateway if is_gateway_on_link else None)
+
+        if not is_gateway_on_link:
+            WindowsUtils._add_off_subnet_gateway(conn, name, family, gateway)
+
+    @staticmethod
+    def _add_off_subnet_gateway(conn, name, family, gateway):
+        LOG.debug(
+            "Gateway \"%(gateway)s\" is outside the address subnet, adding "
+            "its routes to adapter \"%(name)s\"",
+            {"gateway": gateway, "name": name})
+        host_prefix_len, default_route = (
+            (128, u"::/0") if family == AF_INET6 else (32, u"0.0.0.0/0"))
+
+        try:
+            conn.MSFT_NetRoute.create(
+                AddressFamily=family, InterfaceAlias=name,
+                DestinationPrefix=u"%s/%s" % (gateway, host_prefix_len))
+        except Exception as ex:
+            # The default route decides if the gateway can be used
+            LOG.warning(
+                "Cannot add the on-link route to gateway \"%(gateway)s\" on "
+                "adapter \"%(name)s\": %(err)s",
+                {"gateway": gateway, "name": name, "err": ex})
+
+        conn.MSFT_NetRoute.create(
+            AddressFamily=family, InterfaceAlias=name,
+            DestinationPrefix=default_route, NextHop=gateway)
 
     def set_static_network_config(self, name, address, prefix_len_or_netmask,
-                                  gateway, dnsnameservers):
+                                  gateway, dnsnameservers,
+                                  replace_existing=True):
         ip_network = netaddr.IPNetwork(
             u"%s/%s" % (address, prefix_len_or_netmask))
         prefix_len = ip_network.prefixlen
@@ -1036,7 +1086,7 @@ class WindowsUtils(base.BaseOSUtils):
 
         if self.check_os_version(6, 2):
             self._set_static_network_config(
-                name, address, prefix_len, gateway)
+                name, address, prefix_len, gateway, replace_existing)
             if len(dnsnameservers):
                 self._set_interface_dns(name, dnsnameservers)
         else:

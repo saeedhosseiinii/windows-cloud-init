@@ -155,7 +155,7 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                     nic.gateway,
                     nic.dnsnameservers or []
                 )
-            reboot_required = reboot or reboot_required
+                reboot_required = reboot or reboot_required
             # Set v6 info too if available.
             if nic.address6 and nic.netmask6:
                 reboot = osutils.set_static_network_config(
@@ -165,7 +165,7 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                     nic.gateway6,
                     []
                 )
-            reboot_required = reboot or reboot_required
+                reboot_required = reboot or reboot_required
             configured = True
         for mac in macnics:
             LOG.warning("Details not used for adapter %s", mac)
@@ -188,14 +188,30 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         osutils.enable_network_adapter(link.name, link.enabled)
 
     @staticmethod
+    def _get_adapter_name(osutils, link):
+        if link.mac_address:
+            return osutils.get_network_adapter_name_by_mac_address(
+                link.mac_address)
+
+        # Without a MAC address the link id is the name of the adapter. After
+        # a previous execution the adapter already has the link name.
+        adapter_names = [name for name, _ in osutils.get_network_adapters()]
+        for name in (link.id, link.name):
+            if name in adapter_names:
+                return name
+
+        raise exception.ItemNotFoundException(
+            'Network link "%s" has no MAC address and there is no network '
+            'adapter with this name' % link.id)
+
+    @staticmethod
     def _process_physical_links(osutils, network_details):
         physical_links = [
             link for link in network_details.links if
             link.type == network_model.LINK_TYPE_PHYSICAL]
 
         for link in physical_links:
-            adapter_name = osutils.get_network_adapter_name_by_mac_address(
-                link.mac_address)
+            adapter_name = NetworkConfigPlugin._get_adapter_name(osutils, link)
 
             if adapter_name != link.name:
                 LOG.info(
@@ -258,6 +274,8 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         reboot_required = False
         ipv4_ns, ipv6_ns = NetworkConfigPlugin._get_default_dns_nameservers(
             network_details)
+        # Default gateway of each configured (link, IP version)
+        gateways = {}
 
         for net in network_details.networks:
             ip_address, prefix_len = net.address_cidr.split("/")
@@ -273,6 +291,22 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             if default_gw_route:
                 gateway = default_gw_route[0].gateway
 
+            # The first address of a link and IP version replaces the existing
+            # configuration, the other ones are added to it.
+            gateway_key = (net.link, expected_version)
+            replace_existing = gateway_key not in gateways
+            current_gateway = gateways.get(gateway_key)
+            if current_gateway and gateway:
+                if gateway != current_gateway:
+                    LOG.warning(
+                        "Ignoring gateway %(gateway)s of address %(ip)s: "
+                        "network adapter \"%(name)s\" already uses "
+                        "%(current)s",
+                        {"gateway": gateway, "ip": ip_address,
+                         "name": net.link, "current": current_gateway})
+                gateway = None
+            gateways[gateway_key] = current_gateway or gateway
+
             nameservers = net.dns_nameservers
             if not nameservers:
                 if netaddr.valid_ipv6(ip_address):
@@ -287,7 +321,8 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 {"name": net.link, "ip": ip_address, "prefix_len": prefix_len,
                  "gateway": gateway, "dns": nameservers})
             reboot = osutils.set_static_network_config(
-                net.link, ip_address, prefix_len, gateway, nameservers)
+                net.link, ip_address, prefix_len, gateway, nameservers,
+                replace_existing=replace_existing)
             reboot_required = reboot or reboot_required
 
         return reboot_required

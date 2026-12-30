@@ -304,6 +304,27 @@ class TestNoCloudNetworkConfigV1Parser(unittest.TestCase):
 
         self.assertEqual(result.services[0], expected_nameservers)
 
+    @ddt.data("dhcp", "dhcp4", "dhcp6", "ipv6_dhcpv6-stateful",
+              "ipv6_dhcpv6-stateless", "ipv6_slaac")
+    def test_parse_subnets_dynamic(self, subnet_type):
+        with self.snatcher:
+            result = self._parser._parse_subnets(
+                [{"type": subnet_type}], "eth0")
+
+        self.assertEqual([], result)
+        self.assertEqual([], self.snatcher.output)
+
+    def test_parse_subnets_no_address(self):
+        with self.snatcher:
+            result = self._parser._parse_subnets(
+                [{"type": "manual"},
+                 {"type": "static", "address": "192.0.2.10/24"}], "eth0")
+
+        self.assertEqual(
+            [nm.Network(link="eth0", address_cidr="192.0.2.10/24",
+                        dns_nameservers=None, routes=[])], result)
+        self.assertIn("does not have an address", self.snatcher.output[0])
+
 
 @ddt.ddt
 class TestNoCloudNetworkConfigV2Parser(unittest.TestCase):

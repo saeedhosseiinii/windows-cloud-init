@@ -14,14 +14,17 @@
 
 
 import functools
+import textwrap
 import unittest
 import unittest.mock as mock
 
 from cloudbaseinit import exception
+from cloudbaseinit.metadata.services import nocloudservice
 from cloudbaseinit.models import network as network_model
 from cloudbaseinit.plugins.common import base as plugin_base
 from cloudbaseinit.plugins.common import networkconfig
 from cloudbaseinit.tests import testutils
+from cloudbaseinit.utils import serialization
 
 
 class TestNetworkConfigPlugin(unittest.TestCase):
@@ -287,6 +290,12 @@ class TestNetworkConfigPlugin(unittest.TestCase):
     def test_execute_missing_address6(self):
         self._test_execute_missing_smth(address6=True)
 
+    def test_execute_only_address6(self):
+        nic = self._network_details[0]._replace(address=None, netmask=None)
+        self._network_details[:] = [nic]
+        self._partial_test_execute_network_details_v1(
+            missed_adapters=self._network_adapters[1:])
+
     def test_execute_missing_netmask6(self):
         self._test_execute_missing_smth(netmask6=True)
 
@@ -465,7 +474,7 @@ class TestNetworkConfigPlugin(unittest.TestCase):
             expected_gateway = None
         mock_os_utils.set_static_network_config.assert_called_once_with(
             mock.sentinel.link_id1, ip_address, prefix_len,
-            expected_gateway, expected_dns_list)
+            expected_gateway, expected_dns_list, replace_existing=True)
 
     def test_execute_network_details_v2(self):
         self._test_execute_network_details_v2()
@@ -532,7 +541,258 @@ class TestNetworkConfigPlugin(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         # IPv4 address should get IPv4 gateway
         self.assertEqual(calls[0], mock.call(
-            "eth0", "10.0.0.1", "32", "169.254.0.1", ["1.1.1.1"]))
+            "eth0", "10.0.0.1", "32", "169.254.0.1", ["1.1.1.1"],
+            replace_existing=True))
         # IPv6 address should get IPv6 gateway
         self.assertEqual(calls[1], mock.call(
-            "eth0", "2001:db8::1", "96", "fe80::1", ["1.1.1.1"]))
+            "eth0", "2001:db8::1", "96", "fe80::1", ["1.1.1.1"],
+            replace_existing=True))
+
+    @mock.patch("cloudbaseinit.osutils.factory.get_os_utils")
+    def _execute_nocloud(self, network_config, mock_get_os_utils,
+                         network_adapters=()):
+        network_data = serialization.parse_network_config(
+            textwrap.dedent(network_config))
+        service = mock.Mock()
+        service.get_network_details_v2.return_value = (
+            nocloudservice.NoCloudNetworkConfigParser.parse(network_data))
+        mock_os_utils = mock_get_os_utils.return_value
+        mock_os_utils.get_network_adapter_name_by_mac_address.return_value = \
+            "Ethernet"
+        mock_os_utils.get_network_adapters.return_value = network_adapters
+        mock_os_utils.set_static_network_config.return_value = False
+
+        ret = networkconfig.NetworkConfigPlugin().execute(service, {})
+
+        self.assertEqual((plugin_base.PLUGIN_EXECUTION_DONE, False), ret)
+        return mock_os_utils
+
+    def test_execute_nocloud_v1_proxmox_dynamic(self):
+        for subnet_types in (["dhcp4"], ["dhcp6"], ["ipv6_slaac"],
+                             ["dhcp4", "ipv6_slaac"]):
+            mock_os_utils = self._execute_nocloud("""
+                version: 1
+                config:
+                    - type: physical
+                      name: eth0
+                      mac_address: '52:54:00:00:00:01'
+                      subnets: [%s]
+                    - type: nameserver
+                      address:
+                      - '192.0.2.53'
+                """ % ", ".join("{type: %s}" % t for t in subnet_types))
+            mock_os_utils.rename_network_adapter.assert_called_once_with(
+                "Ethernet", "eth0")
+            mock_os_utils.set_static_network_config.assert_not_called()
+
+    def test_execute_nocloud_v1_proxmox_static_and_slaac(self):
+        mock_os_utils = self._execute_nocloud("""
+            version: 1
+            config:
+                - type: physical
+                  name: eth0
+                  mac_address: '52:54:00:00:00:01'
+                  subnets:
+                  - type: static
+                    address: '192.0.2.10'
+                    netmask: '255.255.255.0'
+                    gateway: '192.0.2.1'
+                  - type: ipv6_slaac
+                - type: nameserver
+                  address:
+                  - '192.0.2.53'
+            """)
+        mock_os_utils.set_static_network_config.assert_called_once_with(
+            "eth0", "192.0.2.10", "24", "192.0.2.1", ["192.0.2.53"],
+            replace_existing=True)
+
+    def _test_execute_nocloud_v2_dual_stack(self, gateways):
+        mock_os_utils = self._execute_nocloud("""
+            version: 2
+            ethernets:
+              eth0:
+                match:
+                  macaddress: "52:54:00:00:00:01"
+                addresses:
+                  - "192.0.2.10/24"
+                  - "2001:db8::10/64"
+                %s
+            """ % gateways)
+        self.assertEqual(
+            [mock.call("eth0", "192.0.2.10", "24", "192.0.2.1", [],
+                       replace_existing=True),
+             mock.call("eth0", "2001:db8::10", "64", "2001:db8::1", [],
+                       replace_existing=True)],
+            mock_os_utils.set_static_network_config.call_args_list)
+
+    def test_execute_nocloud_v2_gateway4_gateway6(self):
+        self._test_execute_nocloud_v2_dual_stack(
+            """gateway4: 192.0.2.1
+                gateway6: "2001:db8::1"
+            """)
+
+    def test_execute_nocloud_v2_dual_stack_default_routes(self):
+        for ipv4, ipv6 in (("default", "default"), ("0.0.0.0/0", "::/0")):
+            self._test_execute_nocloud_v2_dual_stack(
+                """routes:
+                  - to: "%s"
+                    via: 192.0.2.1
+                  - to: "%s"
+                    via: "2001:db8::1"
+                """ % (ipv4, ipv6))
+
+    def test_execute_nocloud_v2_multiple_addresses(self):
+        mock_os_utils = self._execute_nocloud("""
+            version: 2
+            ethernets:
+              eth0:
+                match:
+                  macaddress: "52:54:00:00:00:01"
+                addresses:
+                  - "192.0.2.10/24"
+                  - "2001:db8::10/64"
+                  - "192.0.2.11/24"
+                gateway4: 192.0.2.1
+              eth1:
+                match:
+                  macaddress: "52:54:00:00:00:02"
+                addresses:
+                  - "198.51.100.10/24"
+            """)
+        self.assertEqual(
+            [mock.call("eth0", "192.0.2.10", "24", "192.0.2.1", [],
+                       replace_existing=True),
+             mock.call("eth0", "2001:db8::10", "64", None, [],
+                       replace_existing=True),
+             mock.call("eth0", "192.0.2.11", "24", None, [],
+                       replace_existing=False),
+             mock.call("eth1", "198.51.100.10", "24", None, [],
+                       replace_existing=True)],
+            mock_os_utils.set_static_network_config.call_args_list)
+
+    @mock.patch("cloudbaseinit.osutils.factory.get_os_utils")
+    def test_process_network_details_v2_twice(self, mock_get_os_utils):
+        networks = [
+            network_model.Network(
+                link="eth0", address_cidr=address, dns_nameservers=[],
+                routes=[network_model.Route("0.0.0.0/0", "192.0.2.1")])
+            for address in ("192.0.2.10/24", "192.0.2.11/24")]
+        details = network_model.NetworkDetailsV2(
+            links=[], networks=networks, services=[])
+        plugin = networkconfig.NetworkConfigPlugin()
+
+        plugin._process_network_details_v2(details)
+        plugin._process_network_details_v2(details)
+
+        self.assertEqual(
+            [mock.call("eth0", "192.0.2.10", "24", "192.0.2.1", [],
+                       replace_existing=True),
+             mock.call("eth0", "192.0.2.11", "24", None, [],
+                       replace_existing=False)] * 2,
+            mock_get_os_utils.return_value.
+            set_static_network_config.call_args_list)
+
+    def test_execute_nocloud_v1_multiple_gateways(self):
+        with testutils.LogSnatcher('cloudbaseinit.plugins.'
+                                   'common.networkconfig') as snatcher:
+            mock_os_utils = self._execute_nocloud("""
+                version: 1
+                config:
+                - type: physical
+                  name: eth0
+                  mac_address: "52:54:00:00:00:01"
+                  subnets:
+                  - type: static
+                    address: 192.0.2.10/24
+                  - type: static
+                    address: 198.51.100.10/24
+                    gateway: 198.51.100.1
+                  - type: static
+                    address: 203.0.113.10/24
+                    gateway: 203.0.113.1
+                """)
+        self.assertEqual(
+            [mock.call("eth0", "192.0.2.10", "24", None, [],
+                       replace_existing=True),
+             mock.call("eth0", "198.51.100.10", "24", "198.51.100.1", [],
+                       replace_existing=False),
+             mock.call("eth0", "203.0.113.10", "24", None, [],
+                       replace_existing=False)],
+            mock_os_utils.set_static_network_config.call_args_list)
+        self.assertTrue(any(
+            "Ignoring gateway" in line and "203.0.113.1" in line
+            for line in snatcher.output))
+
+    def _test_execute_nocloud_no_mac(self, network_config, adapter_name,
+                                     new_name):
+        mock_os_utils = self._execute_nocloud(
+            network_config,
+            network_adapters=[("Ethernet", "52:54:00:00:00:01"),
+                              (adapter_name, "52:54:00:00:00:02")])
+
+        (mock_os_utils.get_network_adapter_name_by_mac_address.
+            assert_not_called())
+        if new_name != adapter_name:
+            mock_os_utils.rename_network_adapter.assert_called_once_with(
+                adapter_name, new_name)
+        else:
+            mock_os_utils.rename_network_adapter.assert_not_called()
+        mock_os_utils.set_static_network_config.assert_called_once_with(
+            new_name, "192.0.2.10", "24", None, [], replace_existing=True)
+
+    def test_execute_nocloud_v1_no_mac(self):
+        self._test_execute_nocloud_no_mac("""
+            version: 1
+            config:
+            - type: physical
+              name: Ethernet0
+              subnets:
+              - type: static
+                address: 192.0.2.10/24
+            """, adapter_name="Ethernet0", new_name="Ethernet0")
+
+    def test_execute_nocloud_v2_no_mac(self):
+        self._test_execute_nocloud_no_mac("""
+            version: 2
+            ethernets:
+              Ethernet0:
+                addresses: ["192.0.2.10/24"]
+            """, adapter_name="Ethernet0", new_name="Ethernet0")
+
+    def test_execute_nocloud_v2_no_mac_set_name(self):
+        # The second name is the one after a previous execution
+        for adapter_name in ("Ethernet0", "lan"):
+            self._test_execute_nocloud_no_mac("""
+                version: 2
+                ethernets:
+                  Ethernet0:
+                    set-name: lan
+                    addresses: ["192.0.2.10/24"]
+                """, adapter_name=adapter_name, new_name="lan")
+
+    def test_execute_nocloud_v2_no_mac_unknown_name(self):
+        with self.assertRaisesRegex(
+                exception.ItemNotFoundException, "eth0.*MAC address"):
+            self._execute_nocloud("""
+                version: 2
+                ethernets:
+                  eth0:
+                    addresses: ["192.0.2.10/24"]
+                """, network_adapters=[("Ethernet", "52:54:00:00:00:01")])
+
+    def test_execute_nocloud_unquoted_numeric_values(self):
+        mock_os_utils = self._execute_nocloud("""
+            version: 1
+            config:
+            - type: physical
+              name: eth0
+              mac_address: 52:54:00:00:00:01
+            - type: vlan
+              name: 2920.3900
+              vlan_link: 2920
+              vlan_id: 3900
+            """)
+        (mock_os_utils.get_network_adapter_name_by_mac_address.
+            assert_called_once_with("52:54:00:00:00:01"))
+        mock_os_utils.add_network_team_nic.assert_called_once_with(
+            "bond_2920", "2920.3900", 3900)

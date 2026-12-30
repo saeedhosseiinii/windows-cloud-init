@@ -652,26 +652,34 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     def _test_set_static_network_config(self, mock_check_os_version,
                                         adapter=True, static_val=(0,),
                                         gateway_val=(0,), dns_val=(0,),
-                                        legacy=False, ipv6=False):
+                                        legacy=False, ipv6=False,
+                                        **kwargs):
         mock_check_os_version.return_value = not legacy
         if legacy:
             self._test_set_static_network_config_legacy(
                 adapter, static_val, gateway_val, dns_val)
         else:
-            self._test_set_static_network_config_new(ipv6=ipv6)
+            self._test_set_static_network_config_new(ipv6=ipv6, **kwargs)
 
     @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
                 '._fix_network_adapter_dhcp')
     def _test_set_static_network_config_new(self,
                                             mock_fix_network_adapter_dhcp,
-                                            ipv6):
+                                            ipv6, prefix_len_or_netmask=None,
+                                            gateway=None,
+                                            expected_gateway=None,
+                                            expected_routes=(),
+                                            route_side_effect=None,
+                                            replace_existing=True):
         conn = self._wmi_mock.WMI.return_value
+        conn.MSFT_NetRoute.create.side_effect = route_side_effect
         if ipv6:
             mock.sentinel.address = "2001:db8::3"
-            mock.sentinel.prefix_len_or_netmask = 64
+            mock.sentinel.prefix_len_or_netmask = prefix_len_or_netmask or 64
         else:
             mock.sentinel.address = "10.10.10.10"
-            mock.sentinel.prefix_len_or_netmask = "255.255.255.0"
+            mock.sentinel.prefix_len_or_netmask = (
+                prefix_len_or_netmask or "255.255.255.0")
 
         adapter = mock.Mock()
         adapter.GUID = mock.sentinel.adapter_guid
@@ -695,19 +703,23 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
 
         self._winutils.set_static_network_config(
             mock.sentinel.nick_name, mock.sentinel.address,
-            mock.sentinel.prefix_len_or_netmask, mock.sentinel.gateway,
-            [mock.sentinel.dns])
+            mock.sentinel.prefix_len_or_netmask, gateway,
+            [mock.sentinel.dns], replace_existing=replace_existing)
 
         mock_fix_network_adapter_dhcp.assert_called_once_with(
             mock.sentinel.nick_name, False, family)
 
-        conn.MSFT_NetIPAddress.assert_called_once_with(
-            AddressFamily=family, InterfaceAlias=mock.sentinel.nick_name)
-        existing_adapter.Delete_.assert_called_once_with()
+        if replace_existing:
+            conn.MSFT_NetIPAddress.assert_called_once_with(
+                AddressFamily=family, InterfaceAlias=mock.sentinel.nick_name)
+            existing_adapter.Delete_.assert_called_once_with()
 
-        conn.MSFT_NetRoute.assert_called_once_with(
-            AddressFamily=family, InterfaceAlias=mock.sentinel.nick_name)
-        existing_route.Delete_.assert_called_once_with()
+            conn.MSFT_NetRoute.assert_called_once_with(
+                AddressFamily=family, InterfaceAlias=mock.sentinel.nick_name)
+            existing_route.Delete_.assert_called_once_with()
+        else:
+            existing_adapter.Delete_.assert_not_called()
+            existing_route.Delete_.assert_not_called()
 
         ip_network = netaddr.IPNetwork(
             u"%s/%s" % (
@@ -717,7 +729,13 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         conn.MSFT_NetIPAddress.create.assert_called_once_with(
             AddressFamily=family, InterfaceAlias=mock.sentinel.nick_name,
             IPAddress=mock.sentinel.address, PrefixLength=prefix_len,
-            DefaultGateway=mock.sentinel.gateway)
+            DefaultGateway=expected_gateway)
+
+        self.assertEqual(
+            [mock.call(AddressFamily=family,
+                       InterfaceAlias=mock.sentinel.nick_name, **route)
+             for route in expected_routes],
+            conn.MSFT_NetRoute.create.call_args_list)
 
         custom_options = [{
             u'name': u'ServerAddresses',
@@ -826,10 +844,67 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
                                              legacy=True)
 
     def test_set_static_network_config_ipv4(self):
-        self._test_set_static_network_config(ipv6=False)
+        self._test_set_static_network_config(
+            gateway="10.10.10.1", expected_gateway="10.10.10.1")
 
     def test_set_static_network_config_ipv6(self):
-        self._test_set_static_network_config(ipv6=True)
+        self._test_set_static_network_config(
+            ipv6=True, gateway="2001:db8::1", expected_gateway="2001:db8::1")
+
+    def test_set_static_network_config_no_gateway(self):
+        self._test_set_static_network_config()
+
+    def test_set_static_network_config_keep_existing(self):
+        self._test_set_static_network_config(replace_existing=False)
+
+    def test_set_static_network_config_ipv4_gateway_off_subnet(self):
+        self._test_set_static_network_config(
+            prefix_len_or_netmask=32, gateway="169.254.0.1",
+            expected_routes=[
+                {"DestinationPrefix": "169.254.0.1/32"},
+                {"DestinationPrefix": "0.0.0.0/0", "NextHop": "169.254.0.1"}])
+
+    def test_set_static_network_config_ipv6_gateway_off_subnet(self):
+        self._test_set_static_network_config(
+            ipv6=True, prefix_len_or_netmask=128, gateway="2001:db8::1",
+            expected_routes=[
+                {"DestinationPrefix": "2001:db8::1/128"},
+                {"DestinationPrefix": "::/0", "NextHop": "2001:db8::1"}])
+
+    def test_set_static_network_config_ipv6_link_local_gateway(self):
+        for prefix_len in (64, 128):
+            self._wmi_mock.reset_mock()
+            self._test_set_static_network_config(
+                ipv6=True, prefix_len_or_netmask=prefix_len,
+                gateway="fe80::1", expected_gateway="fe80::1")
+
+    def test_set_static_network_config_gateway_wrong_family(self):
+        for ipv6, gateway in ((False, "2001:db8::1"), (True, "10.10.10.1")):
+            self._wmi_mock.reset_mock()
+            with self.snatcher:
+                self._test_set_static_network_config(
+                    ipv6=ipv6, gateway=gateway)
+            self.assertIn('Ignoring gateway "%s"' % gateway,
+                          self.snatcher.output[-1])
+
+    def test_set_static_network_config_on_link_route_fails(self):
+        with self.snatcher:
+            self._test_set_static_network_config(
+                prefix_len_or_netmask=32, gateway="169.254.0.1",
+                expected_routes=[
+                    {"DestinationPrefix": "169.254.0.1/32"},
+                    {"DestinationPrefix": "0.0.0.0/0",
+                     "NextHop": "169.254.0.1"}],
+                route_side_effect=[Exception("fake error"), None])
+        self.assertIn("Cannot add the on-link route", self.snatcher.output[-1])
+        self.assertIn("fake error", self.snatcher.output[-1])
+
+    def test_set_static_network_config_default_route_fails(self):
+        self.assertRaises(
+            exception.CloudbaseInitException,
+            self._test_set_static_network_config,
+            prefix_len_or_netmask=32, gateway="169.254.0.1",
+            route_side_effect=[None, exception.CloudbaseInitException])
 
     @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
                 '._get_network_msft_adapter')

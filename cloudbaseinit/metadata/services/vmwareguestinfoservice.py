@@ -202,7 +202,7 @@ class VMwareGuestInfoService(base.BaseMetadataService):
         if isinstance(data, dict):
             return data
 
-        return serialization.parse_json_yaml(data)
+        return serialization.parse_network_config(data)
 
     @staticmethod
     def _b64d(source):

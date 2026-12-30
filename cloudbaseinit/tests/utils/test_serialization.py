@@ -33,7 +33,8 @@ class SerializationUtilsTests(unittest.TestCase):
               (YAML_PARSER_ERROR_STRING, (None, False)),
               (b'{}}', (None, False)),
               (b'---', (None, True)),
-              (b'test: test', ({"test": "test"}, True)))
+              (b'test: test', ({"test": "test"}, True)),
+              (b'instance-id: 1.10', ({"instance-id": 1.1}, True)))
     @ddt.unpack
     def test_parse_data(self, stream, expected_parsed_output,
                         ):
@@ -44,3 +45,12 @@ class SerializationUtilsTests(unittest.TestCase):
         else:
             with self.assertRaises(serialization.YamlParserConfigError):
                 serialization.parse_json_yaml(stream)
+
+    @ddt.data((b'mac: 52:54:00:00:00:01', {"mac": "52:54:00:00:00:01"}),
+              (b'name: 2920.3900', {"name": "2920.3900"}),
+              (b'{"mtu": 1450}', {"mtu": 1450}),
+              (b'[1450, 0x10, true, null]', [1450, 16, True, None]))
+    @ddt.unpack
+    def test_parse_network_config(self, stream, expected_parsed_output):
+        self.assertEqual(expected_parsed_output,
+                         serialization.parse_network_config(stream))
