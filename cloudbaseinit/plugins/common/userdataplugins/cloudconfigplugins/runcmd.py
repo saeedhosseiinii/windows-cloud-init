@@ -77,7 +77,8 @@ class RunCmdPlugin(base.BaseCloudConfigPlugin):
         try:
             ret_val = userdatautils.execute_user_data_script(
                 self._unify_scripts(data, env_header).encode())
-            if execcmd.RET_START <= ret_val <= execcmd.RET_END:
+            if (ret_val == execcmd.RET_INTERRUPTED or
+                    execcmd.RET_START <= ret_val <= execcmd.RET_END):
                 return ret_val
         except Exception as ex:
             LOG.warning("An error occurred during runcmd execution: '%s'"

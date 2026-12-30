@@ -135,6 +135,55 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     def test_reboot_failed(self):
         self._test_reboot(ret_value=None, expected_ret_value=100)
 
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '._get_service_handle')
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '.get_service_status')
+    def _test_is_shutting_down(self, mock_get_service_status,
+                               mock_get_service_handle, session_metric=0,
+                               service_status="Running", winerror=None,
+                               expected_result=False):
+        self._win32api_mock.GetSystemMetrics.return_value = session_metric
+        mock_get_service_status.return_value = service_status
+        control_service = self._win32service_mock.ControlService
+        if winerror:
+            control_service.side_effect = fake.FakeError()
+            control_service.side_effect.winerror = winerror
+
+        with self.snatcher:
+            result = self._winutils.is_shutting_down()
+
+        self.assertEqual(expected_result, result)
+        self.assertEqual(
+            ["Shutdown state: session metric: %s, service status: %s, "
+             "service error: %s" % (session_metric, service_status, winerror)],
+            self.snatcher.output)
+        self._win32api_mock.GetSystemMetrics.assert_called_once_with(0x2000)
+        if service_status == "Stop Pending":
+            self.assertFalse(control_service.called)
+        else:
+            mock_get_service_handle.assert_called_once_with(
+                'cloudbase-init', self._win32service_mock.SERVICE_INTERROGATE)
+            control_service.assert_called_once_with(
+                mock_get_service_handle.return_value.__enter__.return_value,
+                self._win32service_mock.SERVICE_CONTROL_INTERROGATE)
+
+    def test_is_shutting_down_not(self):
+        self._test_is_shutting_down()
+
+    def test_is_shutting_down_session(self):
+        self._test_is_shutting_down(session_metric=1, expected_result=True)
+
+    def test_is_shutting_down_service_stop(self):
+        self._test_is_shutting_down(service_status="Stop Pending",
+                                    expected_result=True)
+
+    def test_is_shutting_down_control_refused(self):
+        self._test_is_shutting_down(winerror=1115, expected_result=True)
+
+    def test_is_shutting_down_service_not_active(self):
+        self._test_is_shutting_down(service_status="Stopped", winerror=1062)
+
     def _test_get_user_info(self, exc=None):
         userget_mock = self._win32net_mock.NetUserGetInfo
         level = mock.Mock()

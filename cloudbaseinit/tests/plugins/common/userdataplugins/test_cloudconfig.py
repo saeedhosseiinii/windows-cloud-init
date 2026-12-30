@@ -16,6 +16,7 @@ import unittest
 import unittest.mock as mock
 
 from cloudbaseinit import conf as cloudbaseinit_conf
+from cloudbaseinit.plugins.common import execcmd
 from cloudbaseinit.plugins.common.userdataplugins import cloudconfig
 from cloudbaseinit.tests import testutils
 
@@ -120,3 +121,6 @@ class CloudConfigPluginTests(unittest.TestCase):
                                       expected_result=1003)
         self._test_execute_exit_codes(results=[True, 1001],
                                       expected_result=1003)
+        self._test_execute_exit_codes(
+            results=[True, execcmd.RET_INTERRUPTED],
+            expected_result=execcmd.RET_INTERRUPTED)

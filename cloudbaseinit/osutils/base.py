@@ -25,6 +25,10 @@ class BaseOSUtils(object):
     def reboot(self):
         raise NotImplementedError()
 
+    def is_shutting_down(self):
+        """Check if the system is shutting down or the service is stopping."""
+        return False
+
     def user_exists(self, username):
         raise NotImplementedError()
 

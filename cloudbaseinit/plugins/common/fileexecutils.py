@@ -14,12 +14,14 @@
 
 from oslo_log import log as oslo_logging
 
+from cloudbaseinit.plugins.common import execcmd
 from cloudbaseinit.plugins.common import userdatautils
 
 LOG = oslo_logging.getLogger(__name__)
 
 
-def exec_file(file_path):
+def exec_file(file_path,
+              interrupted_config=execcmd.LOCAL_SCRIPTS_INTERRUPTED):
     ret_val = 0
     command = userdatautils.get_command_from_path(file_path)
     if not command:
@@ -37,4 +39,4 @@ def exec_file(file_path):
 
     LOG.info('Script "%(file_path)s" ended with exit code: %(ret_val)d',
              {"file_path": file_path, "ret_val": ret_val})
-    return ret_val
+    return execcmd.check_interrupted(ret_val, interrupted_config)

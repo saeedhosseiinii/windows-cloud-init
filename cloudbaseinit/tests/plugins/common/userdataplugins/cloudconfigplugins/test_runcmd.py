@@ -19,6 +19,7 @@ import unittest.mock as mock
 from oslo_config import cfg
 
 from cloudbaseinit import exception
+from cloudbaseinit.plugins.common import execcmd
 from cloudbaseinit.plugins.common.userdataplugins.cloudconfigplugins import (
     runcmd
 )
@@ -83,7 +84,9 @@ class RunCmdPluginTest(unittest.TestCase):
         mock_osutils.get_default_script_exec_header.return_value = 'rem cmd'
         for exit_code, expected in ((0, False), (1, False), (1000, False),
                                     (1001, 1001), (1002, 1002), (1003, 1003),
-                                    (1004, False)):
+                                    (1004, False),
+                                    (execcmd.RET_INTERRUPTED,
+                                     execcmd.RET_INTERRUPTED)):
             mock_execute_script.return_value = exit_code
             self.assertEqual(expected, self._runcmd_plugin.process(['cmd']))
 

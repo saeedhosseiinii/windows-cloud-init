@@ -16,6 +16,7 @@ import os
 import unittest
 import unittest.mock as mock
 
+from cloudbaseinit.plugins.common import execcmd
 from cloudbaseinit.plugins.common.userdataplugins import shellscript
 from cloudbaseinit.tests import testutils
 
@@ -57,7 +58,8 @@ class ShellScriptPluginTests(unittest.TestCase):
         mock_part.get_filename.assert_called_once_with()
         mock_write_file.assert_called_once_with(
             fake_target, mock_part.get_payload.return_value)
-        mock_exec_file.assert_called_once_with(fake_target)
+        mock_exec_file.assert_called_once_with(
+            fake_target, execcmd.USER_DATA_INTERRUPTED)
         mock_part.get_payload.assert_called_once_with(decode=True)
         mock_gettempdir.assert_called_once_with()
         if not exception:

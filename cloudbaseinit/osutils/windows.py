@@ -338,6 +338,7 @@ class WindowsUtils(base.BaseOSUtils):
     ERROR_MEMBER_IN_ALIAS = 1378
     ERROR_INVALID_MEMBER = 1388
     ERROR_NO_MORE_FILES = 18
+    ERROR_SHUTDOWN_IN_PROGRESS = 1115
 
     STATUS_REVISION_MISMATCH = 0xC0000059
 
@@ -422,6 +423,8 @@ class WindowsUtils(base.BaseOSUtils):
 
     VER_NT_WORKSTATION = 1
 
+    SM_SHUTTINGDOWN = 0x2000
+
     def __init__(self):
         self._network_team_manager = None
 
@@ -433,6 +436,30 @@ class WindowsUtils(base.BaseOSUtils):
             if not ret_val:
                 raise exception.WindowsCloudbaseInitException(
                     "Reboot failed: %r")
+
+    def is_shutting_down(self):
+        session_metric = win32api.GetSystemMetrics(self.SM_SHUTTINGDOWN)
+        service_status = None
+        service_error = None
+        try:
+            service_status = self.get_service_status(self._service_name)
+            if service_status != self.SERVICE_STATUS_STOP_PENDING:
+                # This does not change the service, but it is refused with
+                # ERROR_SHUTDOWN_IN_PROGRESS during a system shutdown.
+                with self._get_service_handle(
+                        self._service_name,
+                        win32service.SERVICE_INTERROGATE) as hs:
+                    win32service.ControlService(
+                        hs, win32service.SERVICE_CONTROL_INTERROGATE)
+        except pywintypes.error as ex:
+            service_error = ex.winerror
+
+        LOG.debug("Shutdown state: session metric: %s, service status: %s, "
+                  "service error: %s",
+                  session_metric, service_status, service_error)
+        return bool(session_metric or
+                    service_status == self.SERVICE_STATUS_STOP_PENDING or
+                    service_error == self.ERROR_SHUTDOWN_IN_PROGRESS)
 
     def user_exists(self, username):
         try:

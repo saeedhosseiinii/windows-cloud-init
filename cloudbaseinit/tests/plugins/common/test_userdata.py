@@ -84,11 +84,14 @@ class UserDataPluginTest(unittest.TestCase):
     def test_write_userdata(self):
         self._test_write_userdata(os_exists_effects=(False, True))
 
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils', mock.MagicMock())
     @mock.patch('cloudbaseinit.plugins.common.userdata.UserDataPlugin'
                 '._process_user_data')
     def _test_execute(self, mock_process_user_data, ret_val):
         mock_service = mock.MagicMock()
         mock_service.get_decoded_user_data.side_effect = [ret_val]
+        mock_process_user_data.return_value = (base.PLUGIN_EXECUTION_DONE,
+                                               True)
 
         response = self._userdata.execute(service=mock_service,
                                           shared_data=None)
@@ -214,6 +217,39 @@ class UserDataPluginTest(unittest.TestCase):
                           (base.PLUGIN_EXECUTION_DONE, False)],
             expected_result=(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, True),
             expected_parts=2)
+
+    def test_process_user_data_multipart_interrupted(self):
+        self._test_process_user_data_multipart_status(
+            part_results=[(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, False),
+                          (base.PLUGIN_EXECUTION_INTERRUPTED, False),
+                          (base.PLUGIN_EXECUTION_DONE, False)],
+            expected_result=(base.PLUGIN_EXECUTION_INTERRUPTED, False),
+            expected_parts=2)
+
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    def test_process_user_data_script_interrupted(self, mock_get_os_utils):
+        mock_osutils = mock_get_os_utils.return_value
+        mock_osutils.is_shutting_down.return_value = True
+        mock_osutils.get_config_value.return_value = None
+        mock_osutils.get_default_script_exec_header.return_value = 'rem cmd'
+        mock_osutils.execute_process.return_value = (b'', b'', 1)
+        multipart = textwrap.dedent('''\
+            Content-Type: multipart/mixed; boundary="fake"
+
+            --fake
+            Content-Type: text/x-shellscript
+            Content-Disposition: attachment; filename="cloudbaseinit-fake.py"
+
+            print()
+            --fake--
+            ''').encode()
+
+        for user_data in (b'#!/usr/bin/env python\nprint()',
+                          b'#cloud-config\nruncmd: [cmd]',
+                          multipart):
+            self.assertEqual(
+                (base.PLUGIN_EXECUTION_INTERRUPTED, False),
+                self._userdata._process_user_data(user_data, mock.Mock()))
 
     def test_process_user_data_non_multipart(self):
         self._test_process_user_data(user_data=b'Content-Type: non-multipart',
@@ -422,6 +458,7 @@ class UserDataPluginTest(unittest.TestCase):
             user_data=user_data, expected_userdata=user_data)
 
 
+@mock.patch('cloudbaseinit.osutils.factory.get_os_utils', mock.MagicMock())
 class TestCloudConfig(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

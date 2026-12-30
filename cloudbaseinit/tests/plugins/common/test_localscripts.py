@@ -17,10 +17,12 @@ import unittest
 import unittest.mock as mock
 
 from cloudbaseinit.plugins.common import base
+from cloudbaseinit.plugins.common import execcmd
 from cloudbaseinit.plugins.common import localscripts
 from cloudbaseinit.tests import testutils
 
 
+@mock.patch('cloudbaseinit.osutils.factory.get_os_utils', mock.MagicMock())
 class LocalScriptsPluginTests(unittest.TestCase):
 
     def setUp(self):
@@ -66,3 +68,18 @@ class LocalScriptsPluginTests(unittest.TestCase):
         mock_get_plugin_return_value.assert_any_call(1001)
         mock_get_plugin_return_value.assert_any_call(1002)
         self.assertEqual((base.PLUGIN_EXECUTE_ON_NEXT_BOOT, True), response)
+
+    @testutils.ConfPatcher('local_scripts_path',
+                           'fake_local_scripts_path')
+    @mock.patch('cloudbaseinit.plugins.common.localscripts'
+                '.LocalScriptsPlugin._get_files_in_dir')
+    @mock.patch('cloudbaseinit.plugins.common.fileexecutils.exec_file')
+    def test_execute_interrupted(self, mock_exec_file, mock_get_files_in_dir):
+        mock_get_files_in_dir.return_value = ['first', 'second', 'third']
+        mock_exec_file.side_effect = [1002, execcmd.RET_INTERRUPTED]
+
+        response = self._localscripts.execute(mock.Mock(), shared_data=None)
+
+        self.assertEqual((base.PLUGIN_EXECUTION_INTERRUPTED, False), response)
+        self.assertEqual([mock.call('first'), mock.call('second')],
+                         mock_exec_file.call_args_list)

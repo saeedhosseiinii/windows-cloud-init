@@ -18,6 +18,7 @@ import tempfile
 
 from oslo_log import log as oslo_logging
 
+from cloudbaseinit.plugins.common import execcmd
 from cloudbaseinit.plugins.common import fileexecutils
 from cloudbaseinit.plugins.common.userdataplugins import base
 from cloudbaseinit.utils import encoding
@@ -38,7 +39,8 @@ class ShellScriptPlugin(base.BaseUserDataPlugin):
         try:
             encoding.write_file(target_path, part.get_payload(decode=True))
 
-            return fileexecutils.exec_file(target_path)
+            return fileexecutils.exec_file(
+                target_path, execcmd.USER_DATA_INTERRUPTED)
         except Exception as ex:
             LOG.warning('An error occurred during user_data execution: \'%s\''
                         % ex)

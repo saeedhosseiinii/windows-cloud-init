@@ -92,6 +92,7 @@ class CloudConfigPluginExecutor(object):
                     result = execcmd.RET_END
                 # The exit codes are bit flags, so the result asks for
                 # everything that at least one of the plugins asked for.
+                # RET_INTERRUPTED has all the bits set, so it always wins.
                 reboot |= result or execcmd.NO_REBOOT
             except Exception:
                 LOG.exception("Processing plugin %s failed", plugin_name)
