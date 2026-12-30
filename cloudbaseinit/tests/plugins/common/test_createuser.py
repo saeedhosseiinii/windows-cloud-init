@@ -155,7 +155,7 @@ class CreateUserPluginTests(unittest.TestCase):
         mock_osutils = mock_get_os_utils.return_value
         mock_osutils.user_exists.return_value = user_exists
         mock_osutils.enum_users.return_value = ["Administrator"]
-        mock_service = mock.Mock()
+        mock_service = mock.Mock(can_update_password=False)
         mock_service.get_admin_username.return_value = "Admin"
         mock_service.get_admin_password.return_value = metadata_password
         shared_data = {}
@@ -197,7 +197,7 @@ class CreateUserPluginTests(unittest.TestCase):
         mock_osutils = mock_get_os_utils.return_value
         mock_osutils.user_exists.return_value = False
         mock_osutils.enum_users.return_value = ["Administrator"]
-        mock_service = mock.Mock()
+        mock_service = mock.Mock(can_update_password=False)
         mock_service.get_admin_username.return_value = None
         mock_service.get_admin_password.return_value = None
         mock_service.get_public_keys.return_value = public_keys
@@ -222,3 +222,11 @@ class CreateUserPluginTests(unittest.TestCase):
     def test_only_provided_nothing_renamed_admin(self):
         with testutils.ConfPatcher('rename_admin_user', True):
             self._test_only_provided_nothing(expected_change=True)
+
+    def test_only_provided_password_not_consumed(self):
+        for changed in (True, False):
+            mock_service = mock.Mock(can_update_password=True)
+            mock_service.is_password_changed.return_value = changed
+            self.assertEqual(
+                changed, self._create_user._is_password_provided(mock_service))
+            mock_service.get_admin_password.assert_not_called()

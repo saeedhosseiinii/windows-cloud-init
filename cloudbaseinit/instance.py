@@ -30,22 +30,33 @@ INSTANCE_CONFIG_NAME = "Instance"
 FINGERPRINT_ITERATIONS = 200000
 
 
+def _get_metadata(getter):
+    try:
+        return getter()
+    except services_base.NotExistingMetadataException:
+        return None
+
+
 def _get_fingerprint(service, salt):
     """Hash everything in the metadata that is not network configuration.
 
     The hash is slow and salted, because the data can contain a password and
     the registry can be read by all the users.
     """
-    try:
-        user_data = service.get_user_data() or b""
-    except services_base.NotExistingMetadataException:
-        user_data = b""
+    user_data = _get_metadata(service.get_user_data) or b""
     if isinstance(user_data, str):
         user_data = user_data.encode()
+    # A password that can be updated is not bound to the instance id, and
+    # some services provide it only once
+    password = (None if service.can_update_password else
+                _get_metadata(service.get_admin_password))
+    # Some services return the keys in a random order
+    public_keys = sorted(
+        str(key) for key in _get_metadata(service.get_public_keys) or [])
     metadata = json.dumps(
-        [service.get_host_name(), service.get_admin_username(),
-         service.get_admin_password(), service.get_public_keys()],
-        default=str, sort_keys=True).encode()
+        [_get_metadata(service.get_host_name),
+         _get_metadata(service.get_admin_username), password, public_keys],
+        default=str).encode()
     data = b"%d:%s%s" % (len(metadata), metadata, user_data)
     return hashlib.pbkdf2_hmac(
         "sha256", data, binascii.unhexlify(salt),

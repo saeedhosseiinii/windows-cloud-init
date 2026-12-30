@@ -75,7 +75,7 @@ class TestInstance(unittest.TestCase):
     @staticmethod
     def _get_service(metadata_id, user_data=b"hostname: a", host_name=None,
                      username=None, password=None, public_keys=None):
-        service = mock.Mock()
+        service = mock.Mock(can_update_password=False)
         service.get_instance_id.return_value = metadata_id
         service.get_user_data.return_value = user_data
         service.get_host_name.return_value = host_name
@@ -186,13 +186,28 @@ class TestInstance(unittest.TestCase):
             instance.reset(self._osutils)
         self.assertEqual(self.ALL, self._boot("id1"))
 
-    def test_no_user_data(self):
+    def test_missing_metadata(self):
+        self._get_id("id0", user_data=None)
+        for index, getter in enumerate((
+                "get_user_data", "get_host_name", "get_admin_username",
+                "get_admin_password", "get_public_keys")):
+            service = self._get_service("id%d" % (index + 1), user_data=None)
+            getattr(service, getter).side_effect = (
+                services_base.NotExistingMetadataException)
+            with testutils.LogSnatcher("cloudbaseinit.instance"):
+                self.assertEqual("id0", instance.get_instance_id(
+                    self._osutils, service))
+
+    def test_public_keys_order(self):
+        self.assertEqual("id1", self._get_id("id1", public_keys=["a", "b"]))
+        self.assertEqual("id1", self._get_id("id2", public_keys=["b", "a"]))
+
+    def test_password_not_consumed(self):
         service = self._get_service("id1")
-        service.get_user_data.side_effect = (
-            services_base.NotExistingMetadataException)
+        service.can_update_password = True
         with testutils.LogSnatcher("cloudbaseinit.instance"):
-            self.assertEqual(
-                "id1", instance.get_instance_id(self._osutils, service))
+            instance.get_instance_id(self._osutils, service)
+        service.get_admin_password.assert_not_called()
 
     def test_numeric_instance_id(self):
         self.assertEqual("100", self._get_id(100))

@@ -246,7 +246,9 @@ executes all the plugins again. With `on_change`, only the network
 configuration is applied if nothing else changed: the user data, the host name,
 the user name, the password, the public keys and the UUID of the machine
 (SMBIOS). If any of them changed, all the plugins are executed again.
-With `once`, a change that is reverted later is not applied on Proxmox VE,
+After the option is enabled, Cloudbase-Init has to run once before the network
+configuration changes. If the option is disabled later, all the plugins can be
+executed again. With `once`, a change that is reverted later is not applied on Proxmox VE,
 because the plugins were already executed for that instance id.
 
 Notes:

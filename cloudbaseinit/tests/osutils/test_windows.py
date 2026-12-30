@@ -3221,12 +3221,13 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
                 '.check_os_version')
     def _update_static_network_config(self, addresses, gateway, old_addresses,
                                       old_gateways, mock_check_os_version,
-                                      mock_sleep):
+                                      mock_sleep, restore_dhcp=False):
         mock_check_os_version.return_value = True
         self._sleep = mock_sleep
         with testutils.LogSnatcher('cloudbaseinit.osutils.windows'):
             self._winutils.update_static_network_config(
-                "Ethernet", addresses, gateway, old_addresses, old_gateways)
+                "Ethernet", addresses, gateway, old_addresses, old_gateways,
+                restore_dhcp=restore_dhcp)
 
     def _assert_network_config(self, addresses, routes):
         self.assertEqual(
@@ -3424,7 +3425,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     def test_update_static_network_config_dhcp(self):
         self._prepare_update([], None, dhcp=1)
         self._update_static_network_config(
-            ["192.0.2.10/24"], "192.0.2.1", [], [])
+            ["192.0.2.10/24"], "192.0.2.1", [], [], restore_dhcp=True)
         self.assertEqual(0, self._interface.Dhcp)
         self._assert_network_config(
             ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.1")])
@@ -3434,7 +3435,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self._addresses.new_state = 2
         with self.assertRaises(exception.CloudbaseInitException):
             self._update_static_network_config(
-                ["192.0.2.10/24"], "192.0.2.1", [], [])
+                ["192.0.2.10/24"], "192.0.2.1", [], [], restore_dhcp=True)
         self.assertEqual(1, self._interface.Dhcp)
         self._assert_network_config([], [])
 
@@ -3491,3 +3492,23 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
             ["192.0.2.10/24"], ["192.0.2.1"])
         self._assert_network_config(
             ["192.0.2.11/24"], [("0.0.0.0/0", "192.0.2.1")])
+
+    def test_update_static_network_config_remove(self):
+        self._prepare_update(["192.0.2.10/24", "192.0.2.99/24"])
+        self._update_static_network_config(
+            [], None, ["192.0.2.10/24"], ["192.0.2.1"], restore_dhcp=True)
+        self._assert_network_config(["192.0.2.99/24"], [])
+        self.assertEqual(1, self._interface.Dhcp)
+
+    def test_update_static_network_config_ipv6_scope_id(self):
+        self._prepare_update(["2001:db8::10/64"], "2001:db8::1", family=23)
+        self._routes.add(
+            AddressFamily=23, InterfaceAlias="Ethernet",
+            DestinationPrefix="fe80::%12/64", NextHop="::")
+        self._update_static_network_config(
+            ["2001:db8::10/64"], "2001:db8:1::1",
+            ["2001:db8::10/64"], ["2001:db8::1"])
+        self._assert_network_config(
+            ["2001:db8::10/64"],
+            [("fe80::%12/64", "::"), ("2001:db8:1::1/128", "::"),
+             ("::/0", "2001:db8:1::1")])

@@ -817,6 +817,7 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
             ("Ethernet", self.MAC.upper()), ("Ethernet 2", self.MAC2.upper()),
             (None, "52:54:00:00:00:99")]
         self._osutils.set_static_network_config.return_value = False
+        self._osutils.is_dhcp_enabled.return_value = False
 
         patcher = mock.patch("cloudbaseinit.osutils.factory.get_os_utils",
                              return_value=self._osutils)
@@ -871,9 +872,10 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
                                     self._get_shared_data(instance_id)))
         return snatcher.output
 
-    def _assert_updated(self, *addresses, dns=()):
+    def _assert_updated(self, *addresses, dns=(), restore_dhcp=False):
         self.assertEqual(
-            [mock.call(*args) for args in addresses],
+            [mock.call(*args, restore_dhcp=restore_dhcp)
+             for args in addresses],
             self._osutils.update_static_network_config.call_args_list)
         self.assertEqual(
             [mock.call(*args) for args in dns],
@@ -1091,6 +1093,37 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
             ("Ethernet", ["192.0.2.10/24"], "192.0.2.1",
              ["192.0.2.10/24", "192.0.2.11/24"],
              ["192.0.2.1", "192.0.2.1"]))
+
+    def test_update_dhcp_restored_after_interruption(self):
+        self._execute((self.MAC, [], [], []))
+        self._osutils.is_dhcp_enabled.side_effect = (
+            lambda name, ip_version: ip_version == 4)
+        self._osutils.update_static_network_config.side_effect = SystemExit
+        adapter = (self.MAC, ["192.0.2.10/24"], [], [])
+        self.assertRaises(SystemExit, self._update, adapter)
+
+        # DHCP was already disabled when the update was interrupted
+        self._osutils.is_dhcp_enabled.side_effect = None
+        self._osutils.update_static_network_config.side_effect = None
+        self._update(adapter)
+        self._assert_updated(
+            ("Ethernet", ["192.0.2.10/24"], None, ["192.0.2.10/24"], []),
+            restore_dhcp=True)
+
+    def test_update_missing_family_after_partial_update(self):
+        first = (self.MAC, ["192.0.2.10/24"], [], [])
+        self._execute(first)
+        self._osutils.set_dns_nameservers.side_effect = Exception("fake")
+        with self.assertRaises(exception.CloudbaseInitException):
+            self._update((self.MAC, ["192.0.2.10/24", "2001:db8::10/64"],
+                          ["2001:db8::1"], ["192.0.2.53"]))
+
+        self._osutils.set_dns_nameservers.side_effect = None
+        self._update(first)
+        self._assert_updated(
+            ("Ethernet", [], None, ["2001:db8::10/64"], ["2001:db8::1"]))
+        self._update(first)
+        self._assert_updated()
 
     def test_execute_save_fails(self):
         self._osutils.set_config_value.side_effect = Exception("fake")

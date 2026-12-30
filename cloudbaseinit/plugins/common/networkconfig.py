@@ -434,20 +434,22 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             if self._find_adapter_name(osutils, adapter)})
 
     @staticmethod
-    def _update_adapter(osutils, name, config, old_configs):
+    def _update_adapter(osutils, name, config, old_configs, dhcp_versions):
         LOG.info("Updating network adapter \"%(name)s\": %(config)s",
                  {"name": name, "config": config})
-        for family in ("ipv4", "ipv6"):
-            family_config = config[family]
+        for ip_version in (4, 6):
+            family = "ipv%d" % ip_version
             old = [old_config[family] for old_config in old_configs]
-            if family_config and any(value != family_config for value in old):
+            if any(value != config[family] for value in old):
+                # Without a new config, remove what an update left behind
+                new = config[family] or {"addresses": [], "gateway": None}
                 old = [value for value in old if value]
                 osutils.update_static_network_config(
-                    name, family_config["addresses"],
-                    family_config["gateway"],
+                    name, new["addresses"], new["gateway"],
                     [address for value in old
                      for address in value["addresses"]],
-                    [value["gateway"] for value in old if value["gateway"]])
+                    [value["gateway"] for value in old if value["gateway"]],
+                    restore_dhcp=ip_version in dhcp_versions)
         if config["dns"] and any(old_config["dns"] != config["dns"]
                                  for old_config in old_configs):
             osutils.set_dns_nameservers(name, config["dns"])
@@ -481,6 +483,7 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             # The configs of updates that did not end. Parts of them can be
             # on the adapter.
             pending = applied.pop("pending", [])
+            dhcp_versions = applied.pop("dhcp", [])
             # What is not in the metadata any more is left as it is
             adapter_config = {key: value or applied[key]
                               for key, value in adapter_config.items()}
@@ -491,14 +494,19 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 LOG.warning('Network adapter "%s" not found', adapter)
                 continue
 
+            if not pending:
+                dhcp_versions = [ip_version for ip_version in (4, 6)
+                                 if osutils.is_dhcp_enabled(name, ip_version)]
             old_configs = [applied] + pending
             if adapter_config not in pending:
                 pending = pending + [adapter_config]
-            saved_config[adapter] = dict(applied, pending=pending)
+            saved_config[adapter] = dict(
+                applied, pending=pending, dhcp=dhcp_versions)
             self._save_applied_config(osutils, instance_id, saved_config)
             try:
                 self._update_adapter(
-                    osutils, name, adapter_config, old_configs)
+                    osutils, name, adapter_config, old_configs,
+                    dhcp_versions)
             except Exception as ex:
                 LOG.exception(ex)
                 failed_adapters.append(adapter)

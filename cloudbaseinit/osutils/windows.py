@@ -1140,16 +1140,24 @@ class WindowsUtils(base.BaseOSUtils):
             return self._set_static_network_config_legacy(
                 name, address, netmask, gateway, dnsnameservers)
 
-    @staticmethod
-    def _is_dhcp_enabled(conn, name, family):
+    def is_dhcp_enabled(self, name, ip_version):
+        conn = wmi.WMI(moniker='//./root/standardcimv2')
         return any(net_interface.Dhcp == 1 for net_interface in
                    conn.MSFT_NetIPInterface(
-                       InterfaceAlias=name, AddressFamily=family))
+                       InterfaceAlias=name,
+                       AddressFamily=AF_INET6 if ip_version == 6 else AF_INET))
 
     @staticmethod
     def _is_same_ip(value, ip_address):
         """Compare an address of WMI, it can have an IPv6 scope id."""
         return netaddr.IPAddress(value.split("%")[0]) == ip_address
+
+    @staticmethod
+    def _is_host_route(route, ip_address):
+        # The prefix can have an IPv6 scope id too
+        ip_network = netaddr.IPNetwork(
+            re.sub("%[^/]*", "", route.DestinationPrefix))
+        return ip_network == netaddr.IPNetwork(ip_address)
 
     @staticmethod
     def _get_addresses(conn, name, family, ip_address):
@@ -1192,9 +1200,8 @@ class WindowsUtils(base.BaseOSUtils):
 
         if not (any(gateway_ip in ip_network for ip_network in ip_networks) or
                 (gateway_ip.version == 6 and gateway_ip.is_link_local())):
-            host_route = netaddr.IPNetwork(gateway)
-            if not any(netaddr.IPNetwork(route.DestinationPrefix) ==
-                       host_route for route in conn.MSFT_NetRoute(
+            if not any(WindowsUtils._is_host_route(route, gateway_ip)
+                       for route in conn.MSFT_NetRoute(
                            AddressFamily=family, InterfaceAlias=name)):
                 WindowsUtils._add_on_link_route(conn, name, family, gateway)
 
@@ -1207,12 +1214,11 @@ class WindowsUtils(base.BaseOSUtils):
     def _remove_gateway(conn, name, family, gateway):
         default_route = u"::/0" if family == AF_INET6 else u"0.0.0.0/0"
         gateway_ip = netaddr.IPAddress(gateway)
-        host_route = netaddr.IPNetwork(gateway)
         for route in conn.MSFT_NetRoute(
                 AddressFamily=family, InterfaceAlias=name):
             if ((route.DestinationPrefix == default_route and
                     WindowsUtils._is_same_ip(route.NextHop, gateway_ip)) or
-                    netaddr.IPNetwork(route.DestinationPrefix) == host_route):
+                    WindowsUtils._is_host_route(route, gateway_ip)):
                 LOG.debug("Removing route \"%(route)s\" of gateway "
                           "\"%(gateway)s\" from adapter \"%(name)s\"",
                           {"route": route.DestinationPrefix,
@@ -1221,7 +1227,7 @@ class WindowsUtils(base.BaseOSUtils):
 
     def _restore_static_network_config(self, conn, name, family,
                                        added_networks, removed_networks,
-                                       added_gateway, dhcp_enabled):
+                                       added_gateway, restore_dhcp):
         """Undo the changes of `update_static_network_config`."""
         LOG.warning("Restoring the previous network configuration of adapter "
                     "\"%s\"", name)
@@ -1237,22 +1243,25 @@ class WindowsUtils(base.BaseOSUtils):
                     AddressFamily=family, InterfaceAlias=name,
                     IPAddress=str(ip_network.ip),
                     PrefixLength=ip_network.prefixlen)
-            if dhcp_enabled:
+            if restore_dhcp:
                 self._fix_network_adapter_dhcp(name, True, family)
         except Exception as ex:
             LOG.exception(ex)
 
     def update_static_network_config(self, name, addresses, gateway,
-                                     old_addresses, old_gateways):
+                                     old_addresses, old_gateways,
+                                     restore_dhcp=False):
         """Replace the addresses and the gateway of one IP version.
 
         Only the old addresses and the old gateways are removed, anything else
         on the adapter was not set by Cloudbase-Init. They are removed at the
         end, so the adapter keeps them if the new ones can not be set.
 
-        :param addresses: The addresses to set, in CIDR format.
+        :param addresses: The addresses to set, in CIDR format. Without them
+                          the old ones are only removed.
         :param old_addresses: The addresses that were set before.
         :param old_gateways: The gateways that were set before.
+        :param restore_dhcp: Enable DHCP if no address is set.
         """
         if not self.check_os_version(6, 2):
             raise exception.CloudbaseInitException(
@@ -1260,15 +1269,15 @@ class WindowsUtils(base.BaseOSUtils):
                 'Windows Server 2012 or above')
 
         networks = [netaddr.IPNetwork(address) for address in addresses]
-        family = AF_INET6 if networks[0].version == 6 else AF_INET
+        ip_version = netaddr.IPNetwork((addresses + old_addresses)[0]).version
+        family = AF_INET6 if ip_version == 6 else AF_INET
         conn = wmi.WMI(moniker='//./root/standardcimv2')
 
-        dhcp_enabled = self._is_dhcp_enabled(conn, name, family)
         added_networks = []
         removed_networks = []
         added_gateway = None
         try:
-            if dhcp_enabled:
+            if networks and self.is_dhcp_enabled(name, ip_version):
                 self._fix_network_adapter_dhcp(name, False, family)
 
             for ip_network in networks:
@@ -1298,7 +1307,7 @@ class WindowsUtils(base.BaseOSUtils):
         except Exception:
             self._restore_static_network_config(
                 conn, name, family, added_networks, removed_networks,
-                added_gateway, dhcp_enabled)
+                added_gateway, restore_dhcp)
             raise
 
         for old_gateway in old_gateways:
@@ -1320,6 +1329,8 @@ class WindowsUtils(base.BaseOSUtils):
             # The routes can disappear together with the address of their
             # subnet
             self._add_default_gateway(conn, name, family, gateway, networks)
+        if restore_dhcp and not networks:
+            self._fix_network_adapter_dhcp(name, True, family)
 
     def set_dns_nameservers(self, name, dnsnameservers):
         self._set_interface_dns(name, dnsnameservers)

@@ -116,7 +116,11 @@ class BaseOSUtils(object):
         raise NotImplementedError()
 
     def update_static_network_config(self, name, addresses, gateway,
-                                     old_addresses, old_gateways):
+                                     old_addresses, old_gateways,
+                                     restore_dhcp=False):
+        raise NotImplementedError()
+
+    def is_dhcp_enabled(self, name, ip_version):
         raise NotImplementedError()
 
     def set_dns_nameservers(self, name, dnsnameservers):

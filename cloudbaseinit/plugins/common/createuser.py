@@ -50,6 +50,15 @@ class BaseCreateUserPlugin(base.BasePlugin, metaclass=abc.ABCMeta):
         # by SetUserPasswordPlugin (starting from Grizzly)
         return osutils.generate_random_password(CONF.user_password_length)
 
+    @staticmethod
+    def _is_password_provided(service):
+        if not CONF.inject_user_password:
+            return False
+        if service.can_update_password:
+            # Getting the password can remove it from the service
+            return service.is_password_changed()
+        return bool(service.get_admin_password())
+
     def execute(self, service, shared_data):
         user_name = service.get_admin_username() or CONF.username
         shared_data[constants.SHARED_DATA_USERNAME] = user_name
@@ -57,8 +66,7 @@ class BaseCreateUserPlugin(base.BasePlugin, metaclass=abc.ABCMeta):
         osutils = osutils_factory.get_os_utils()
         keep_password = False
         if CONF.change_only_provided_settings:
-            keep_password = not (
-                CONF.inject_user_password and service.get_admin_password())
+            keep_password = not self._is_password_provided(service)
             if (keep_password and not CONF.rename_admin_user and
                     not service.get_admin_username() and
                     not service.get_public_keys()):
