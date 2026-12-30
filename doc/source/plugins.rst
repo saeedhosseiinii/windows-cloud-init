@@ -205,6 +205,8 @@ that was applied before, and only the difference is applied:
       the current metadata is the starting point: nothing is applied until the
       next change.
     * NIC teams and VLANs are not updated.
+    * An address that moves from one adapter to another one can need two boots.
+      Two adapters can not exchange their addresses.
     * Requires Windows 8 / Windows Server 2012 or above.
 
 Some metadata sources change the instance id together with the network
@@ -214,6 +216,8 @@ executes all the plugins again. With `on_change`, only the network
 configuration is applied if nothing else changed: the user data, the host name,
 the user name, the password, the public keys and the UUID of the machine
 (SMBIOS). If any of them changed, all the plugins are executed again.
+With `once`, a change that is reverted later is not applied on Proxmox VE,
+because the plugins were already executed for that instance id.
 
 Notes:
 

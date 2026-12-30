@@ -116,7 +116,7 @@ class BaseOSUtils(object):
         raise NotImplementedError()
 
     def update_static_network_config(self, name, addresses, gateway,
-                                     old_addresses, old_gateway):
+                                     old_addresses, old_gateways):
         raise NotImplementedError()
 
     def set_dns_nameservers(self, name, dnsnameservers):
