@@ -1,0 +1,35 @@
+# Options for Windows guests on Proxmox VE.
+#
+# This is not a complete configuration file. Add these lines to the [DEFAULT]
+# section of the cloudbase-init.conf file that the installer created, and
+# replace the lines with the same name. All the paths of the installer stay.
+# Use the same metadata_services in cloudbase-init-unattend.conf.
+
+[DEFAULT]
+
+# The Cloud-Init drive. "configdrive2" is the default type for Windows guests
+# and the only one that sends the password. The second service is only needed
+# for "citype: nocloud". If there is no Cloud-Init drive, nothing is changed in
+# the guest.
+metadata_services = cloudbaseinit.metadata.services.configdrive.ConfigDriveService,
+                    cloudbaseinit.metadata.services.nocloudservice.NoCloudConfigDriveService
+
+# The user that gets the password and the SSH keys of the Cloud-Init tab. The
+# user name of the Cloud-Init tab ("ciuser") is not used for Windows guests.
+# On a Windows in another language, use the name that the user has there.
+username = Administrator
+inject_user_password = true
+
+# Apply a changed IP address, gateway or DNS server on the next boot, without
+# setting the password and running the scripts again. Any other change on the
+# Cloud-Init tab still executes everything, like on a new instance.
+network_config_update = on_change
+
+# Do not change what is not filled in on the Cloud-Init tab: the password is
+# kept if there is none, and WinRM is not configured. Remove this line if the
+# image has a well-known password, otherwise every guest keeps it.
+change_only_provided_settings = true
+
+# Windows asks for a new password at the first logon if the password comes from
+# the Cloud-Init tab. Uncomment this line to never ask for it.
+# first_logon_behaviour = no

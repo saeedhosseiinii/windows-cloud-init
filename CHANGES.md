@@ -1,0 +1,114 @@
+# Changes compared with Cloudbase-Init
+
+This is a modified version of [Cloudbase-Init](https://github.com/cloudbase/cloudbase-init).
+It starts from upstream commit `4d665ca` (four commits after version 1.1.9). It is not made or
+supported by Cloudbase Solutions. The license is still Apache 2.0, and the git history shows
+the author of every change.
+
+The options, paths and defaults of Cloudbase-Init are kept, except for the section
+"Before you upgrade". Everything in "New options" is off by default.
+
+**State:** the unit tests pass on Linux with a simulated Windows. This version has not been
+tested on a real Windows yet, so do not use it in production.
+
+## Before you upgrade
+
+These changes have an effect without any new option:
+
+- **HTTPS certificates of metadata services are checked now.** `https_allow_insecure` worked
+  the wrong way round. With a private certificate, set `https_ca_bundle`, or
+  `https_allow_insecure = true`.
+- **SSH keys of administrators** are also added to
+  `%ProgramData%\ssh\administrators_authorized_keys`, the file that Windows OpenSSH reads for
+  them. A key in this file is valid for every member of the group.
+- **`runcmd` exit codes** work as documented. `exit 1001` restarts once and not at every boot,
+  and `exit 1002` runs the user data again on the next boot.
+- **Multi-part user data and EC2 sections** keep the exit codes of all the parts. Two EC2
+  sections that both exit with 1001 now restart the system.
+- **DNS servers of an `inet6` block** are set too.
+- **Two gateways for one adapter and IP version:** the first one is used, not the last one.
+- **Cloud-config groups:** members are also added if the groups are written as a map.
+- **`runcmd` written as one text** is an error in the log. It was executed letter by letter.
+- **Passwords of cloud-config users** can have up to 127 characters. The limit was 20.
+
+## New options
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `network_config_update` | `once` | `on_change` applies a changed IP address, gateway or DNS server on the next boot. If only the network changed, the password and the scripts are left alone, also on Proxmox VE, where every change gives a new instance id |
+| `change_only_provided_settings` | `false` | Keeps the password, the user and WinRM as they are if the metadata does not provide them |
+| `plugins_per_boot` | empty | Plugins that run at every boot |
+| `retry_interrupted_scripts` | `false` | Runs the scripts once more if a shutdown interrupted them |
+| `powershell_path` | empty | Another PowerShell, for example PowerShell 7 |
+
+The command `cloudbase-init --reset` removes the saved state, so everything runs again.
+NoCloud metadata can have `admin-username` and `admin-password`.
+
+A sample for Proxmox VE is in `etc/cloudbase-init/cloudbase-init-proxmox.conf.sample`.
+
+## Fixed
+
+The numbers are issues of the upstream project.
+
+Network:
+
+- An adapter with IPv4 and IPv6 lost its IPv4 address
+- Dual stack with two gateways (#179, the DNS part is not confirmed)
+- Several addresses on one adapter: only the last one stayed
+- A gateway outside the subnet, for example with a /32 address (#166)
+- Proxmox DNS servers written on the loopback interface (#56)
+- NoCloud: `ip=dhcp` and `ip6=auto` stopped the network plugin
+- MAC addresses and names that YAML reads as numbers (#133, #152)
+- A network configuration without a MAC address (#154, needs the exact name of the adapter)
+- Crashes with an adapter that has only IPv6, or DHCP without an IPv4 address
+- An adapter that is not ready when DHCP is enabled is tried again
+
+Users and passwords:
+
+- SSH keys of administrators (#162, #128 partly)
+- `plain_text_passwd`, and groups, members and keys written as text in a cloud-config
+- A logon session with the domain name "True" for new users
+
+Scripts and user data:
+
+- A script part without a file name was never executed (#46)
+- Exit codes of multi-part user data and `runcmd` (#91, #106)
+- Scripts interrupted by a restart (#204, with `retry_interrupted_scripts`, not confirmed)
+- An empty `runcmd` item stopped all the commands
+- The content of multi-part user data is not written to the log any more (#87)
+
+Other:
+
+- HTTPS certificates of metadata services (#219)
+- Copies of the metadata, which can hold the password, stayed in `%TEMP%` (#221)
+- Quotes in the NTP server list (#222)
+
+## Pull requests included
+
+These open pull requests of the upstream project are included, some with corrections:
+[#96](https://github.com/cloudbase/cloudbase-init/pull/96),
+[#105](https://github.com/cloudbase/cloudbase-init/pull/105),
+[#126](https://github.com/cloudbase/cloudbase-init/pull/126),
+[#187](https://github.com/cloudbase/cloudbase-init/pull/187),
+[#188](https://github.com/cloudbase/cloudbase-init/pull/188),
+[#189](https://github.com/cloudbase/cloudbase-init/pull/189),
+[#191](https://github.com/cloudbase/cloudbase-init/pull/191),
+[#211](https://github.com/cloudbase/cloudbase-init/pull/211),
+[#223](https://github.com/cloudbase/cloudbase-init/pull/223),
+[#224](https://github.com/cloudbase/cloudbase-init/pull/224),
+[#225](https://github.com/cloudbase/cloudbase-init/pull/225),
+[#230](https://github.com/cloudbase/cloudbase-init/pull/230),
+[#231](https://github.com/cloudbase/cloudbase-init/pull/231),
+[#233](https://github.com/cloudbase/cloudbase-init/pull/233),
+[#234](https://github.com/cloudbase/cloudbase-init/pull/234) and
+[#235](https://github.com/cloudbase/cloudbase-init/pull/235).
+Thanks to their authors.
+
+## Known limits
+
+- With `on_change`, NIC teams and VLANs are not updated.
+- After `on_change` is enabled, the service has to run once before the network changes.
+- With `change_only_provided_settings`, a first boot that is stopped between creating the user
+  and setting the password can leave a user with an unknown password.
+- With `on_change`, a salted hash of the metadata is saved in the registry. A short password
+  could be guessed from it by a local user.
