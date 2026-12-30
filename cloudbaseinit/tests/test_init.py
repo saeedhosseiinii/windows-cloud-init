@@ -255,8 +255,10 @@ class TestInitManager(unittest.TestCase):
     @mock.patch('cloudbaseinit.version.get_version')
     @mock.patch('cloudbaseinit.plugins.factory.load_plugins')
     @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    @mock.patch('cloudbaseinit.plugins.factory.check_plugins_per_boot')
     @mock.patch('cloudbaseinit.metadata.factory.get_metadata_service')
     def _test_configure_host(self, mock_get_metadata_service,
+                             mock_check_plugins_per_boot,
                              mock_get_os_utils, mock_load_plugins,
                              mock_get_version, mock_check_latest_version,
                              mock_handle_plugins_stage, mock_reset_service,
@@ -292,6 +294,7 @@ class TestInitManager(unittest.TestCase):
         if last_stage:
             fake_service.provisioning_completed.assert_called_once_with()
 
+        mock_check_plugins_per_boot.assert_called_once_with()
         self.osutils.wait_for_boot_completion.assert_called_once_with()
         mock_get_metadata_service.assert_called_once_with()
         fake_service.get_name.assert_called_once_with()

@@ -20,6 +20,22 @@ and therefore, all plugins will be executed at every boot.
 Note that the plugins from the two stages are executed each time the cloudbase-init service
 starts (those plugins do not have saved status).
 
+The `plugins_per_boot` option is a list of class paths of enabled plugins, which
+are executed at every boot, irrespective of their saved status. It is empty by
+default. The plugins in this list need to be safe to repeat:
+
+* a script which exits with 1001 or 1003 reboots the instance at every boot, without
+  an end, when the plugin that runs it is in this list
+* `SetUserPasswordPlugin` sets the user password again at every boot, so a password
+  which was changed by the user is lost
+
+*Example* (the host name is updated at every boot):
+
+.. code-block:: ini
+
+    [DEFAULT]
+    plugins_per_boot = cloudbaseinit.plugins.common.sethostname.SetHostNamePlugin
+
 Just before the **MAIN** stage, the metadata service can report to the
 cloud service that the provision started. After the **MAIN** stage ended,
 the metadata service can report to the cloud service that the provisioning completed

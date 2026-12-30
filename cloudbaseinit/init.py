@@ -187,6 +187,7 @@ class InitManager(object):
             self._reset_service_password_and_respawn(osutils)
 
         LOG.info('Cloudbase-Init version: %s', version.get_version())
+        plugins_factory.check_plugins_per_boot()
         osutils.wait_for_boot_completion()
 
         stage_success, reboot_required = self._handle_plugins_stage(
