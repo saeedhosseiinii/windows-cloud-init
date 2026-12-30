@@ -725,7 +725,8 @@ class NoCloudConfigDriveService(baseconfigdrive.BaseConfigDriveService):
         try:
             raw_network_data = self._get_cache_data(self._network_file,
                                                     decode=True)
-            network_data = serialization.parse_json_yaml(raw_network_data)
+            network_data = serialization.parse_network_config(
+                raw_network_data)
             if not network_data:
                 LOG.info("V2 network metadata is empty")
                 return

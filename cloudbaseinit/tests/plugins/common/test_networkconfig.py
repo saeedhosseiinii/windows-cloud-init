@@ -551,7 +551,7 @@ class TestNetworkConfigPlugin(unittest.TestCase):
     @mock.patch("cloudbaseinit.osutils.factory.get_os_utils")
     def _execute_nocloud(self, network_config, mock_get_os_utils,
                          network_adapters=()):
-        network_data = serialization.parse_json_yaml(
+        network_data = serialization.parse_network_config(
             textwrap.dedent(network_config))
         service = mock.Mock()
         service.get_network_details_v2.return_value = (
@@ -757,3 +757,20 @@ class TestNetworkConfigPlugin(unittest.TestCase):
                   eth0:
                     addresses: ["192.0.2.10/24"]
                 """, network_adapters=[("Ethernet", "52:54:00:00:00:01")])
+
+    def test_execute_nocloud_unquoted_numeric_values(self):
+        mock_os_utils = self._execute_nocloud("""
+            version: 1
+            config:
+            - type: physical
+              name: eth0
+              mac_address: 52:54:00:00:00:01
+            - type: vlan
+              name: 2920.3900
+              vlan_link: 2920
+              vlan_id: 3900
+            """)
+        (mock_os_utils.get_network_adapter_name_by_mac_address.
+            assert_called_once_with("52:54:00:00:00:01"))
+        mock_os_utils.add_network_team_nic.assert_called_once_with(
+            "bond_2920", "2920.3900", 3900)

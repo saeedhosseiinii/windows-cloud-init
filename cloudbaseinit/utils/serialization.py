@@ -21,16 +21,37 @@ class YamlParserConfigError(Exception):
     pass
 
 
-def parse_json_yaml(raw_data):
+class _NetworkConfigLoader(getattr(yaml, 'CLoader', yaml.Loader)):
+    """Keeps as strings the values that YAML 1.1 reads as other numbers
+
+    An unquoted 52:54:00:00:00:01 (MAC address) is an integer in base 60 and
+    2920.3900 (interface name) is the float 2920.39.
+    """
+
+    def resolve(self, kind, value, implicit):
+        tag = super(_NetworkConfigLoader, self).resolve(
+            kind, value, implicit)
+        if (tag == 'tag:yaml.org,2002:float' or
+                tag == 'tag:yaml.org,2002:int' and ':' in value):
+            return self.DEFAULT_SCALAR_TAG
+        return tag
+
+
+def parse_json_yaml(raw_data, loader=None):
     """Parse data as json. Fallback to yaml if json parsing fails"""
 
     try:
         return json.loads(raw_data)
     except (TypeError, ValueError, AttributeError,
             json.decoder.JSONDecodeError):
-        loader = getattr(yaml, 'CLoader', yaml.Loader)
+        loader = loader or getattr(yaml, 'CLoader', yaml.Loader)
         try:
             return yaml.load(raw_data, Loader=loader)
         except (TypeError, ValueError, AttributeError,
                 yaml.parser.ParserError, yaml.scanner.ScannerError):
             raise YamlParserConfigError("Invalid yaml data provided.")
+
+
+def parse_network_config(raw_data):
+    """Parse a network config, see :class:`~_NetworkConfigLoader`"""
+    return parse_json_yaml(raw_data, loader=_NetworkConfigLoader)
