@@ -69,13 +69,15 @@ Expand-Archive (Get-VerifiedFile $WixUrl $WixSha256) $wix
 $pythonExe = Join-Path $python "python.exe"
 $env:PYTHONNOUSERSITE = "1"
 $env:PIP_DISABLE_PIP_VERSION_CHECK = "1"
-$env:PBR_VERSION = $Version
 Invoke-Tool $pythonExe @("-m", "pip", "install", "--no-warn-script-location",
     "-c", (Join-Path $source "upper-constraints.txt"), "-r", (Join-Path $source "requirements.txt"))
+# Only for this step, because PyMI is built with pbr too and would get this version.
+$env:PBR_VERSION = $Version
 Invoke-Tool $pythonExe @("-m", "pip", "install", "--no-warn-script-location", "--no-deps", $source)
+$env:PBR_VERSION = $null
 Invoke-Tool $pythonExe @("-m", "pip", "check")
 
-$installed = & $pythonExe -c "from cloudbaseinit import version; print(version.get_version())"
+$installed = & $pythonExe -c "from importlib import metadata; print(metadata.version('cloudbase-init'))"
 if ($LASTEXITCODE -or $installed -ne $Version) {
     throw "The installed version is '$installed', not '$Version'"
 }
