@@ -9,8 +9,8 @@
 
 # The Cloud-Init drive. "configdrive2" is the default type for Windows guests
 # and the only one that sends the password. The second service is only needed
-# for "citype: nocloud". If there is no Cloud-Init drive, nothing is changed in
-# the guest.
+# for "citype: nocloud". If there is no Cloud-Init drive, only the NTP
+# and MTU plugins run.
 metadata_services = cloudbaseinit.metadata.services.configdrive.ConfigDriveService,
                     cloudbaseinit.metadata.services.nocloudservice.NoCloudConfigDriveService
 
@@ -31,5 +31,6 @@ network_config_update = on_change
 change_only_provided_settings = true
 
 # Windows asks for a new password at the first logon if the password comes from
-# the Cloud-Init tab. Uncomment this line to never ask for it.
+# the Cloud-Init tab. Remote Desktop with Network Level Authentication can refuse
+# such a logon, the console works. Uncomment this line to never ask for it.
 # first_logon_behaviour = no
