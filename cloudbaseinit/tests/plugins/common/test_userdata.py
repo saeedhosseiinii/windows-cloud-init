@@ -121,7 +121,6 @@ class UserDataPluginTest(unittest.TestCase):
         MIIDGTCCAgGgAwIBAgIJAN5fj7R5dNrMMA0GCSqGSIb3DQEBCwUAMCExHzAdBgNV
         BAMTFmNsb3VkYmFzZS1pbml0LWV4YW1wbGUwHhcNMTUwNDA4MTIyNDI1WhcNMjUw
         ''')
-        expected_logging = ['User data content:\n%s' % fake_user_data]
         mock_get_as_string.return_value = fake_user_data
 
         with testutils.LogSnatcher('cloudbaseinit.plugins.common.'
@@ -132,7 +131,7 @@ class UserDataPluginTest(unittest.TestCase):
         mock_message_from_string.assert_called_once_with(
             mock_get_as_string.return_value)
         self.assertEqual(response, mock_message_from_string().walk())
-        self.assertEqual(expected_logging, snatcher.output)
+        self.assertEqual([], snatcher.output)
 
     def test_get_header(self):
         fake_data = "fake-user-data"

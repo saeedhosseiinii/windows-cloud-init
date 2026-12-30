@@ -81,7 +81,6 @@ class UserDataPlugin(base.BasePlugin):
     @staticmethod
     def _parse_mime(user_data):
         user_data_str = encoding.get_as_string(user_data)
-        LOG.debug('User data content:\n%s', user_data_str)
         return email.message_from_string(user_data_str).walk()
 
     @staticmethod
