@@ -45,6 +45,26 @@ class RunCmdPluginTest(unittest.TestCase):
                                                              ln_sep,)
         self.assertEqual(result, expected_result)
 
+    def test_unify_scripts_empty_items(self):
+        result = self._runcmd_plugin._unify_scripts(
+            [None, 'echo 1', None, ['echo', 2]], 'fake_header')
+
+        self.assertEqual(
+            os.linesep.join(['fake_header', 'echo 1', 'echo 2', '']), result)
+
+    @mock.patch('cloudbaseinit.plugins.common.'
+                'userdatautils.execute_user_data_script')
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    def test_process_text(self, mock_os_utils, mock_execute_script):
+        with testutils.LogSnatcher('cloudbaseinit.plugins.common.'
+                                   'userdataplugins.cloudconfigplugins.'
+                                   'runcmd') as snatcher:
+            self.assertFalse(self._runcmd_plugin.process('echo 1'))
+
+        self.assertIn('runcmd must be a list of commands',
+                      snatcher.output[-1])
+        mock_execute_script.assert_not_called()
+
     def test_unify_scripts_fail(self):
         run_commands = [{'cmd': 'fake_cmd'}]
         with self.assertRaises(exception.CloudbaseInitException) as cm:

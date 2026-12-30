@@ -44,10 +44,17 @@ class RunCmdPlugin(base.BaseCloudConfigPlugin):
 
     @staticmethod
     def _unify_scripts(commands, env_header):
+        if isinstance(commands, str):
+            raise exception.CloudbaseInitException(
+                "runcmd must be a list of commands, not a single string")
+
         script_content = env_header + os.linesep
 
         entries = 0
         for command in commands:
+            if command is None:
+                # An empty list item
+                continue
             if isinstance(command, str):
                 script_content += command
             elif isinstance(command, (list, tuple)):
