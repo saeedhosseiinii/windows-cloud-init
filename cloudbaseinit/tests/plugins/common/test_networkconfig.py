@@ -600,3 +600,36 @@ class TestNetworkConfigPlugin(unittest.TestCase):
             """)
         mock_os_utils.set_static_network_config.assert_called_once_with(
             "eth0", "192.0.2.10", "24", "192.0.2.1", ["192.0.2.53"])
+
+    def _test_execute_nocloud_v2_dual_stack(self, gateways):
+        mock_os_utils = self._execute_nocloud("""
+            version: 2
+            ethernets:
+              eth0:
+                match:
+                  macaddress: "52:54:00:00:00:01"
+                addresses:
+                  - "192.0.2.10/24"
+                  - "2001:db8::10/64"
+                %s
+            """ % gateways)
+        self.assertEqual(
+            [mock.call("eth0", "192.0.2.10", "24", "192.0.2.1", []),
+             mock.call("eth0", "2001:db8::10", "64", "2001:db8::1", [])],
+            mock_os_utils.set_static_network_config.call_args_list)
+
+    def test_execute_nocloud_v2_gateway4_gateway6(self):
+        self._test_execute_nocloud_v2_dual_stack(
+            """gateway4: 192.0.2.1
+                gateway6: "2001:db8::1"
+            """)
+
+    def test_execute_nocloud_v2_dual_stack_default_routes(self):
+        for ipv4, ipv6 in (("default", "default"), ("0.0.0.0/0", "::/0")):
+            self._test_execute_nocloud_v2_dual_stack(
+                """routes:
+                  - to: "%s"
+                    via: 192.0.2.1
+                  - to: "%s"
+                    via: "2001:db8::1"
+                """ % (ipv4, ipv6))

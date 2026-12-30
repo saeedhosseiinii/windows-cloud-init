@@ -318,17 +318,14 @@ class NoCloudNetworkConfigV2Parser(object):
         # handle route config in deprecated gateway4/gateway6
         gateway4 = item.get("gateway4")
         gateway6 = item.get("gateway6")
-        default_route = None
         if gateway6 and netaddr.valid_ipv6(gateway6):
-            default_route = network_model.Route(
+            routes.append(network_model.Route(
                 network_cidr=DEFAULT_GATEWAY_CIDR_IPV6,
-                gateway=gateway6)
-        elif gateway4 and netaddr.valid_ipv4(gateway4):
-            default_route = network_model.Route(
+                gateway=gateway6))
+        if gateway4 and netaddr.valid_ipv4(gateway4):
+            routes.append(network_model.Route(
                 network_cidr=DEFAULT_GATEWAY_CIDR_IPV4,
-                gateway=gateway4)
-        if default_route:
-            routes.append(default_route)
+                gateway=gateway4))
 
         # netplan format config
         routes_config = item.get("routes", {})
