@@ -110,6 +110,11 @@ class ConfigWinRMListenerPlugin(base.BasePlugin):
         return cert_thumbprint
 
     def execute(self, service, shared_data):
+        if (CONF.change_only_provided_settings and
+                not service.get_winrm_listeners_configuration()):
+            LOG.info("No WinRM listeners provided, WinRM is not changed")
+            return base.PLUGIN_EXECUTION_DONE, False
+
         osutils = osutils_factory.get_os_utils()
 
         if not self._check_winrm_service(osutils):

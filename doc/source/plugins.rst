@@ -55,6 +55,38 @@ successfully or failed.
 ----
 
 
+.. _provided_settings:
+
+Changing only the provided settings
+-----------------------------------
+
+Some plugins have a default for what the metadata does not provide. Set this
+option to leave such settings as they are in the image, as cloud-init does with
+passwords:
+
+.. code-block:: ini
+
+    [DEFAULT]
+    change_only_provided_settings = true
+
+==============================  =======================  =======================
+Not provided                    Default (*false*)        With *true*
+==============================  =======================  =======================
+Password                        A random one is set      The password is kept
+User name, password and keys    `username` is created    No user is created or
+                                or changed               changed
+WinRM listeners                 An HTTPS listener is     WinRM is not changed
+                                created
+==============================  =======================  =======================
+
+A new user still gets a random password if none is provided. The host name, the
+public keys and the network configuration are never changed if they are not
+provided. The clock service and the size of the volumes do not depend on the
+metadata, use `ntp_enable_service` and the list of plugins for them.
+
+Do not enable it for images with a well-known password: every instance would
+keep it.
+
 Configuring selected plugins
 ----------------------------
 
@@ -146,16 +178,14 @@ clear text password, coming from the metadata. The last option is "no",
 when the user is never forced to change the password.
 
 If the metadata source can not receive the generated password, nobody knows it.
-With `keep_existing_password` set to *True*, the password of a user that already
-exists is not changed when no password is provided, as cloud-init does. A new
-user still gets a random password. Do not enable it for images with a
-well-known password: every instance would keep it.
+With `change_only_provided_settings` the password of an existing user is not
+changed when no password is provided, see :ref:`provided_settings`.
 
 Config options:
 
     * username (string: "Admin")
     * inject_user_password (bool: True)
-    * keep_existing_password (bool: False)
+    * change_only_provided_settings (bool: False)
     * first_logon_behaviour (string: "clear_text_injected_only")
     * user_password_length (int: 20)
 

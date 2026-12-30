@@ -307,10 +307,10 @@ class SetUserPasswordPluginTests(unittest.TestCase):
         osutils.change_password_next_logon.assert_called_once_with(
             mock.sentinel.username)
 
-    @testutils.ConfPatcher('keep_existing_password', True)
-    def _test_keep_existing_password(self, metadata_password=None,
-                                     created_password=None,
-                                     expected_password=None):
+    @testutils.ConfPatcher('change_only_provided_settings', True)
+    def _test_only_provided(self, metadata_password=None,
+                            created_password=None,
+                            expected_password=None):
         mock_service = mock.Mock(can_update_password=False)
         mock_service.get_admin_password.return_value = metadata_password
         mock_osutils = mock.Mock()
@@ -331,13 +331,13 @@ class SetUserPasswordPluginTests(unittest.TestCase):
         else:
             mock_osutils.set_user_password.assert_not_called()
 
-    def test_keep_existing_password(self):
-        self._test_keep_existing_password()
+    def test_only_provided(self):
+        self._test_only_provided()
 
-    def test_keep_existing_password_provided(self):
-        self._test_keep_existing_password(
+    def test_only_provided_provided(self):
+        self._test_only_provided(
             metadata_password='Passw0rd', expected_password='Passw0rd')
 
-    def test_keep_existing_password_new_user(self):
-        self._test_keep_existing_password(
+    def test_only_provided_new_user(self):
+        self._test_only_provided(
             created_password='random', expected_password='random')

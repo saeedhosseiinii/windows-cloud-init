@@ -145,11 +145,14 @@ class GlobalOptions(conf_base.Options):
                      'If False or no password is provided, a random one '
                      'will be set'),
             cfg.BoolOpt(
-                'keep_existing_password', default=False,
-                help='If no password is provided, do not change the password '
-                     'of a user that already exists. A new user gets a '
-                     'random password in any case. Do not enable it for '
-                     'images with a well-known password'),
+                'change_only_provided_settings', default=False,
+                help='Do not change what the metadata does not provide. '
+                     'Without a password, an existing user keeps its own one. '
+                     'Without a user name, a password and public keys, no '
+                     'user is created or changed. Without WinRM listeners, '
+                     'WinRM is not configured. Do not enable it for images '
+                     'with a well-known password, every instance would keep '
+                     'it'),
             cfg.StrOpt(
                 'first_logon_behaviour',
                 default=constant.CLEAR_TEXT_INJECTED_ONLY,

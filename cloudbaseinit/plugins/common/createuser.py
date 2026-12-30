@@ -55,10 +55,18 @@ class BaseCreateUserPlugin(base.BasePlugin, metaclass=abc.ABCMeta):
         shared_data[constants.SHARED_DATA_USERNAME] = user_name
 
         osutils = osutils_factory.get_os_utils()
+        keep_password = False
+        if CONF.change_only_provided_settings:
+            keep_password = not (
+                CONF.inject_user_password and service.get_admin_password())
+            if (keep_password and not CONF.rename_admin_user and
+                    not service.get_admin_username() and
+                    not service.get_public_keys()):
+                LOG.info('No user, password or public keys provided, no user '
+                         'is created or changed')
+                return base.PLUGIN_EXECUTION_DONE, False
+
         password = self._get_password(osutils)
-        keep_password = (
-            CONF.keep_existing_password and not (
-                CONF.inject_user_password and service.get_admin_password()))
 
         if CONF.rename_admin_user:
             admin_user_name = [u for u in osutils.enum_users()
