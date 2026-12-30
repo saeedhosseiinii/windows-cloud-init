@@ -49,6 +49,11 @@ class SSHUtilsTests(unittest.TestCase):
         with open(path, 'rb') as stream:
             self.assertEqual(expected_content, stream.read())
 
+    def _assert_user_keys(self, expected_content):
+        self._assert_file(
+            self._user_keys_path,
+            expected_content.replace(b'\n', os.linesep.encode()))
+
     def test_set_public_keys_not_admin(self):
         self._osutils.is_local_admin.return_value = False
 
@@ -56,7 +61,7 @@ class SSHUtilsTests(unittest.TestCase):
 
         self._osutils.get_user_home.assert_called_once_with('fake user')
         self._osutils.is_local_admin.assert_called_once_with('fake user')
-        self._assert_file(self._user_keys_path, b'key1\nkey2\n')
+        self._assert_user_keys(b'key1\nkey2\n')
         self.assertFalse(os.path.exists(self._ssh_dir))
 
     def test_set_public_keys_text(self):
@@ -66,13 +71,13 @@ class SSHUtilsTests(unittest.TestCase):
                  b'ssh-rsa key1\nssh-rsa key2\n')):
             self._set_public_keys(public_keys)
 
-            self._assert_file(self._user_keys_path, expected_content)
+            self._assert_user_keys(expected_content)
             self._assert_file(self._admin_keys_path, expected_content)
 
     def test_set_public_keys_admin(self):
         self._set_public_keys(['key1', 'key2'])
 
-        self._assert_file(self._user_keys_path, b'key1\nkey2\n')
+        self._assert_user_keys(b'key1\nkey2\n')
         self._assert_file(self._admin_keys_path, b'key1\nkey2\n')
         self.assertEqual(
             [mock.call(self._ssh_dir), mock.call(self._admin_keys_path)],
