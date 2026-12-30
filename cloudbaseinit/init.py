@@ -12,7 +12,6 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-import functools
 import os
 import sys
 
@@ -125,9 +124,8 @@ class InitManager(object):
     @staticmethod
     def _check_latest_version():
         if CONF.check_latest_version:
-            log_version = functools.partial(
-                LOG.info, 'Found new version of cloudbase-init %s')
-            version.check_latest_version(log_version)
+            LOG.debug('The option "check_latest_version" has no effect, new '
+                      'versions are not checked')
 
     def _handle_plugins_stage(self, osutils, service, instance_id, stage):
         plugins_shared_data = {

@@ -23,6 +23,8 @@ These changes have an effect without any new option:
 - **SSH keys of administrators** are also added to
   `%ProgramData%\ssh\administrators_authorized_keys`, the file that Windows OpenSSH reads for
   them. A key in this file is valid for every member of the group.
+- **`check_latest_version`** has no effect. It asked cloudbase.it for a new version of the official
+  package.
 - **`runcmd` exit codes** work as documented. `exit 1001` restarts once and not at every boot,
   and `exit 1002` runs the user data again on the next boot.
 - **Multi-part user data and EC2 sections** keep the exit codes of all the parts. Two EC2

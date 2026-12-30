@@ -37,10 +37,9 @@ class GlobalOptions(conf_base.Options):
                      'service must be gracefully stopped before exiting'),
             cfg.BoolOpt(
                 'check_latest_version', default=False,
-                help='Check if there is a newer version of cloudbase-init '
-                     'available.  If this option is activated, a log '
-                     'message  will be  emitted if there is a newer version '
-                     'available.'),
+                help='Has no effect. It is only accepted because existing '
+                     'configuration files have it. New versions are not '
+                     'checked.'),
             cfg.IntOpt(
                 'retry_count', default=5,
                 help='Max. number of attempts for fetching metadata in '
