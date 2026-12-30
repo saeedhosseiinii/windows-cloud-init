@@ -1009,12 +1009,22 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
         self._update(*adapters)
         self._assert_updated(first)
 
-    def test_update_adapter_not_found(self):
+    def test_update_adapter_appears_later(self):
         first = (self.MAC, ["192.0.2.10/24"], [], [])
-        self._execute(first)
-        with self.assertRaises(exception.CloudbaseInitException):
-            self._update(first, ("52:54:00:00:00:03", ["192.0.2.12/24"], [],
-                                 []))
+        second = (self.MAC2, ["198.51.100.10/24"], [], [])
+        adapters = self._osutils.get_network_adapters.return_value
+        self._osutils.get_network_adapters.return_value = adapters[:1]
+
+        self._execute(first, second)
+        output = self._update(first, second)
+        self._assert_updated()
+        self.assertIn("not found", output[0])
+
+        self._osutils.get_network_adapters.return_value = adapters
+        self._update(first, second)
+        self._assert_updated(
+            ("Ethernet 2", ["198.51.100.10/24"], None, [], None))
+        self._update(first, second)
         self._assert_updated()
 
     def test_update_teams_not_supported(self):
