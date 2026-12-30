@@ -99,9 +99,12 @@ class BaseConfigDriveService(base.BaseMetadataService):
 
     @staticmethod
     def _remove_readonly_attribute(path):
-        # Files copied from a read-only ConfigDrive keep the read-only
-        # attribute, which prevents their deletion on Windows.
-        for root, _, files in os.walk(path):
+        # Files and folders copied from a read-only ConfigDrive keep the
+        # read-only attribute, which prevents their deletion on Windows.
+        os.chmod(path, stat.S_IRWXU)
+        for root, dirs, files in os.walk(path):
+            for name in dirs:
+                os.chmod(os.path.join(root, name), stat.S_IRWXU)
             for name in files:
                 os.chmod(os.path.join(root, name),
                          stat.S_IREAD | stat.S_IWRITE)

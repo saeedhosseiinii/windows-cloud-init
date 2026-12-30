@@ -169,3 +169,18 @@ class TestBaseConfigDriveService(unittest.TestCase):
 
             self.assertFalse(os.path.exists(target_path))
             self.assertEqual(None, self._config_drive._metadata_path)
+
+    def test_cleanup_readonly_folders(self):
+        with testutils.create_tempdir() as tempdir:
+            target_path = os.path.join(tempdir, 'metadata')
+            metadata_dir = os.path.join(target_path, 'openstack', 'latest')
+            os.makedirs(metadata_dir)
+            folders = [metadata_dir, os.path.dirname(metadata_dir),
+                       target_path]
+            for folder in folders:
+                os.chmod(folder, stat.S_IREAD | stat.S_IEXEC)
+
+            self._config_drive._remove_readonly_attribute(target_path)
+
+            for folder in folders:
+                self.assertTrue(os.stat(folder).st_mode & stat.S_IWRITE)
