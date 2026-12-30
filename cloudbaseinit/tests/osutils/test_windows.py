@@ -1100,6 +1100,18 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     def test_set_config_value_not_int(self):
         self._test_set_config_value('1')
 
+    def test_flush_registry(self):
+        self._winutils.flush_registry()
+
+        open_key = self._winreg_mock.OpenKey
+        self.assertEqual(
+            [mock.call(self._winreg_mock.HKEY_LOCAL_MACHINE, "SYSTEM"),
+             mock.call(self._winreg_mock.HKEY_LOCAL_MACHINE, "SOFTWARE")],
+            open_key.call_args_list)
+        self.assertEqual(
+            [mock.call(open_key.return_value.__enter__.return_value)] * 2,
+            self._winreg_mock.FlushKey.call_args_list)
+
     @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
                 '._get_config_key_name')
     def _test_get_config_value(self, value, mock_get_config_key_name):

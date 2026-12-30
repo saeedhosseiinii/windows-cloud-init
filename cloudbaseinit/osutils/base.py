@@ -140,6 +140,9 @@ class BaseOSUtils(object):
     def get_config_value(self, name, section=None):
         raise NotImplementedError()
 
+    def flush_registry(self):
+        """Write the changes of the system and of the saved state to disk."""
+
     def delete_config_section(self, section):
         raise NotImplementedError()
 

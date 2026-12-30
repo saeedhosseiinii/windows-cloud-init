@@ -420,8 +420,13 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
 
     @staticmethod
     def _save_applied_config(osutils, instance_id, config):
+        # After a power failure, the saved config must not be newer than the
+        # network configuration of the system, and the start of an update must
+        # not be forgotten
+        osutils.flush_registry()
         osutils.set_config_value(APPLIED_CONFIG_NAME, json.dumps(config),
                                  instance_id)
+        osutils.flush_registry()
 
     def _save_present_adapters(self, osutils, instance_id, config):
         """Save the config of the adapters that the system has now.

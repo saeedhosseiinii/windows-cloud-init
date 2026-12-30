@@ -1394,6 +1394,13 @@ class WindowsUtils(base.BaseOSUtils):
         except WindowsError:
             return None
 
+    def flush_registry(self):
+        # Windows writes each hive to the disk on its own, some seconds after
+        # a change
+        for key_name in ("SYSTEM", "SOFTWARE"):
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_name) as key:
+                winreg.FlushKey(key)
+
     @staticmethod
     def _delete_registry_key(key_name):
         try:

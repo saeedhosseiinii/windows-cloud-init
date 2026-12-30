@@ -921,6 +921,29 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
         self._update(adapter)
         self._assert_updated()
 
+    def test_update_writes_to_disk_in_order(self):
+        self._execute((self.MAC, ["192.0.2.10/24"], ["192.0.2.1"], []))
+        self._osutils.reset_mock()
+        self._update((self.MAC, ["192.0.2.11/24"], ["192.0.2.1"],
+                      ["192.0.2.53"]))
+
+        calls = [call[0] for call in self._osutils.mock_calls]
+        self.assertEqual(
+            ["flush_registry", "set_config_value", "flush_registry",
+             "update_static_network_config", "set_dns_nameservers",
+             "flush_registry", "set_config_value", "flush_registry"],
+            [name for name in calls if name in (
+                "flush_registry", "set_config_value", "set_dns_nameservers",
+                "update_static_network_config")])
+
+    def test_execute_writes_to_disk_before_saving(self):
+        self._execute((self.MAC, ["192.0.2.10/24"], ["192.0.2.1"], []))
+
+        calls = [call[0] for call in self._osutils.mock_calls]
+        flush = calls.index("flush_registry")
+        self.assertLess(calls.index("set_static_network_config"), flush)
+        self.assertLess(flush, calls.index("set_config_value"))
+
     def test_update_second_address(self):
         self._execute((self.MAC, ["192.0.2.10/24"], ["192.0.2.1"], []))
         self._update((self.MAC, ["192.0.2.10/24", "192.0.2.11/24"],
