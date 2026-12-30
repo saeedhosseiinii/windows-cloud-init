@@ -155,7 +155,7 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                     nic.gateway,
                     nic.dnsnameservers or []
                 )
-            reboot_required = reboot or reboot_required
+                reboot_required = reboot or reboot_required
             # Set v6 info too if available.
             if nic.address6 and nic.netmask6:
                 reboot = osutils.set_static_network_config(
@@ -165,7 +165,7 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                     nic.gateway6,
                     []
                 )
-            reboot_required = reboot or reboot_required
+                reboot_required = reboot or reboot_required
             configured = True
         for mac in macnics:
             LOG.warning("Details not used for adapter %s", mac)

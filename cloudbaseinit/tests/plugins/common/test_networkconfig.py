@@ -287,6 +287,12 @@ class TestNetworkConfigPlugin(unittest.TestCase):
     def test_execute_missing_address6(self):
         self._test_execute_missing_smth(address6=True)
 
+    def test_execute_only_address6(self):
+        nic = self._network_details[0]._replace(address=None, netmask=None)
+        self._network_details[:] = [nic]
+        self._partial_test_execute_network_details_v1(
+            missed_adapters=self._network_adapters[1:])
+
     def test_execute_missing_netmask6(self):
         self._test_execute_missing_smth(netmask6=True)
 
