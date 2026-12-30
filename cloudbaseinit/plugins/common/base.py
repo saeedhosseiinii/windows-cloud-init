@@ -32,3 +32,14 @@ class BasePlugin(object):
 
     def execute(self, service, shared_data):
         pass
+
+    def is_update_enabled(self):
+        """Check if `update` is called on the boots after the execution."""
+        return False
+
+    def update(self, service, shared_data):
+        """Apply what changed in the metadata since the last execution.
+
+        :return: True if a reboot is required.
+        """
+        return False

@@ -211,6 +211,16 @@ class GlobalOptions(conf_base.Options):
                      'to be executed on every boot, even if a previous '
                      'execution was successful. '
                      'This list should be a subset of the enabled plugins'),
+            cfg.StrOpt(
+                'network_config_update',
+                default=constant.NETWORK_CONFIG_UPDATE_ONCE,
+                choices=[constant.NETWORK_CONFIG_UPDATE_ONCE,
+                         constant.NETWORK_CONFIG_UPDATE_ON_CHANGE],
+                help='If set to `on_change`, the static network '
+                     'configuration of the metadata is compared at every '
+                     'boot with the one that was applied before, and the '
+                     'difference is applied. With `once` it is applied only '
+                     'once for every instance id'),
             cfg.ListOpt(
                 'user_data_plugins',
                 default=[

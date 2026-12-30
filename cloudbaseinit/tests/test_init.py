@@ -113,6 +113,7 @@ class TestInitManager(unittest.TestCase):
         fake_name = 'fake name'
         self.plugin.get_name.return_value = fake_name
         self.plugin.execute.return_value = (status, True)
+        self.plugin.is_update_enabled.return_value = False
         self.plugin.__class__.__module__ = fake_name
         self.plugin.__class__.__qualname__ = fake_name
         mock_get_plugin_status.return_value = status
@@ -151,6 +152,38 @@ class TestInitManager(unittest.TestCase):
             "Plugin 'fake name' execution already done, skipping"]
         self._test_exec_plugin(base.PLUGIN_EXECUTION_DONE,
                                expected_logging, [])
+
+    @mock.patch('cloudbaseinit.init.InitManager._get_plugin_status')
+    @mock.patch('cloudbaseinit.init.InitManager._set_plugin_status')
+    def _test_exec_plugin_update(self, mock_set_plugin_status,
+                                 mock_get_plugin_status, update_result,
+                                 expected_response):
+        mock_get_plugin_status.return_value = base.PLUGIN_EXECUTION_DONE
+        plugin = mock.MagicMock()
+        plugin.is_update_enabled.return_value = True
+        plugin.update.side_effect = [update_result]
+
+        with testutils.LogSnatcher('cloudbaseinit.init'):
+            response = self._init._exec_plugin(
+                osutils=self.osutils, service='fake service', plugin=plugin,
+                instance_id='fake id', shared_data='shared data')
+
+        self.assertEqual(expected_response, response)
+        plugin.update.assert_called_once_with('fake service', 'shared data')
+        plugin.execute.assert_not_called()
+        mock_set_plugin_status.assert_not_called()
+
+    def test_exec_plugin_update(self):
+        self._test_exec_plugin_update(
+            update_result=False, expected_response=(True, False))
+
+    def test_exec_plugin_update_reboot(self):
+        self._test_exec_plugin_update(
+            update_result=True, expected_response=(True, True))
+
+    def test_exec_plugin_update_fails(self):
+        self._test_exec_plugin_update(
+            update_result=Exception("fake"), expected_response=(False, None))
 
     def test_exec_plugin(self):
         expected_logging = ["Executing plugin 'fake name'"]

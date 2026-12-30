@@ -166,6 +166,34 @@ DHCP server is disabled, to have internet access and static IPs.
 
 NIC teaming (bonding) is supported and uses `NetLBFO <https://docs.microsoft.com/en-us/windows-server/networking/technologies/nic-teaming/nic-teaming>`_ implementation.
 
+By default the network configuration is applied once for every instance id. If
+the metadata of a running instance can change, for example when it gets
+another IP address, set:
+
+::
+
+    network_config_update = on_change
+
+The configuration in the metadata is then compared at every boot with the one
+that was applied before, and only the difference is applied:
+
+    * Only the addresses, gateways and DNS servers that this plugin configured
+      are replaced. An address that was added by the user is kept.
+    * The new address is added before the old one is removed. If it can not be
+      set, or if it is already in use on the network, the adapter keeps the
+      old one and the update is tried again on the next boot.
+    * If the metadata has no IPv4, IPv6 or DNS configuration any more, the
+      existing one is kept.
+    * If the option is enabled on an instance that is already configured,
+      the current metadata is the starting point: nothing is applied until the
+      next change.
+    * NIC teams and VLANs are not updated.
+    * Requires Windows 8 / Windows Server 2012 or above.
+
+If the metadata source changes the instance id together with the network
+configuration, as Proxmox VE does by default, all the plugins are executed
+again, whatever the value of this option is.
+
 Notes:
 
     * Requires support in the metadata service.

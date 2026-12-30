@@ -34,6 +34,43 @@ class WMIError(Exception):
     com_error = "fake data"
 
 
+class FakeCimClass(object):
+    """A CIM class that keeps its instances, and logs their changes."""
+
+    def __init__(self, log, key):
+        self._log = log
+        self._key = key
+        self.instances = []
+        self.failures = []
+        self.new_state = 4
+
+    def __call__(self, **query):
+        return [instance for instance in self.instances
+                if all(getattr(instance, name) == value
+                       for name, value in query.items())]
+
+    def add(self, **properties):
+        instance = mock.Mock(spec=list(properties) + ["Delete_"],
+                             **properties)
+        instance.Delete_.side_effect = lambda: self._delete(instance)
+        self.instances.append(instance)
+
+    def _delete(self, instance):
+        self.instances.remove(instance)
+        self._log.append(("delete", getattr(instance, self._key)))
+
+    def create(self, **properties):
+        key = properties[self._key]
+        if key in self.failures:
+            raise WMIError(key)
+        if self._key == "IPAddress":
+            properties["AddressState"] = self.new_state
+        else:
+            properties.setdefault("NextHop", "on-link")
+        self.add(**properties)
+        self._log.append(("create", key))
+
+
 class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     '''Tests for the windows utils class.'''
 
@@ -3138,3 +3175,183 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         mock_team_manager.add_team_nic.assert_called_once_with(
             mock.sentinel.team_name, mock.sentinel.nic_name,
             mock.sentinel.vlan_id)
+
+    def _prepare_update(self, addresses=("192.0.2.10/24",),
+                        gateway="192.0.2.1", family=2):
+        self._log = []
+        self._addresses = FakeCimClass(self._log, "IPAddress")
+        self._routes = FakeCimClass(self._log, "DestinationPrefix")
+        conn = self._wmi_mock.WMI.return_value
+        conn.MSFT_NetIPAddress = self._addresses
+        conn.MSFT_NetRoute = self._routes
+
+        for address in addresses:
+            ip_address, prefix_len = address.split("/")
+            self._addresses.add(
+                AddressFamily=family, InterfaceAlias="Ethernet",
+                IPAddress=ip_address, PrefixLength=int(prefix_len),
+                AddressState=4)
+        if gateway:
+            self._routes.add(
+                AddressFamily=family, InterfaceAlias="Ethernet",
+                DestinationPrefix="::/0" if family == 23 else "0.0.0.0/0",
+                NextHop=gateway)
+
+    @mock.patch('time.sleep')
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '._fix_network_adapter_dhcp')
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '.check_os_version')
+    def _update_static_network_config(self, addresses, gateway, old_addresses,
+                                      old_gateway, mock_check_os_version,
+                                      mock_fix_dhcp, mock_sleep, family=2):
+        mock_check_os_version.return_value = True
+        self._sleep = mock_sleep
+        try:
+            with testutils.LogSnatcher('cloudbaseinit.osutils.windows'):
+                self._winutils.update_static_network_config(
+                    "Ethernet", addresses, gateway, old_addresses,
+                    old_gateway)
+        finally:
+            mock_fix_dhcp.assert_called_once_with("Ethernet", False, family)
+
+    def _assert_network_config(self, addresses, routes):
+        self.assertEqual(
+            sorted(addresses),
+            sorted("%s/%s" % (address.IPAddress, address.PrefixLength)
+                   for address in self._addresses.instances))
+        self.assertEqual(
+            sorted(routes),
+            sorted((route.DestinationPrefix, route.NextHop)
+                   for route in self._routes.instances))
+
+    def test_update_static_network_config(self):
+        # 192.0.2.99 was added by the user
+        self._prepare_update(["192.0.2.10/24", "192.0.2.99/24"])
+        self._update_static_network_config(
+            ["198.51.100.10/24"], "198.51.100.1",
+            ["192.0.2.10/24"], "192.0.2.1")
+        self._assert_network_config(
+            ["198.51.100.10/24", "192.0.2.99/24"],
+            [("0.0.0.0/0", "198.51.100.1")])
+        self.assertEqual(
+            [("create", "198.51.100.10"), ("create", "0.0.0.0/0"),
+             ("delete", "0.0.0.0/0"), ("delete", "192.0.2.10")], self._log)
+        self._sleep.assert_not_called()
+
+    def test_update_static_network_config_ipv6(self):
+        self._prepare_update(["2001:db8::10/64", "fe80::5/64"],
+                             "2001:db8::1", family=23)
+        self._update_static_network_config(
+            ["2001:db8:1::10/64"], "fe80::1",
+            ["2001:db8::10/64"], "2001:db8::1", family=23)
+        self._assert_network_config(
+            ["2001:db8:1::10/64", "fe80::5/64"], [("::/0", "fe80::1")])
+
+    def test_update_static_network_config_gateway_only(self):
+        self._prepare_update()
+        self._update_static_network_config(
+            ["192.0.2.10/24"], "192.0.2.254", ["192.0.2.10/24"], "192.0.2.1")
+        self._assert_network_config(
+            ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.254")])
+        self.assertEqual(
+            [("create", "0.0.0.0/0"), ("delete", "0.0.0.0/0")], self._log)
+
+    def test_update_static_network_config_same_gateway(self):
+        self._prepare_update()
+        self._update_static_network_config(
+            ["192.0.2.11/24"], "192.0.2.1", ["192.0.2.10/24"], "192.0.2.1")
+        self._assert_network_config(
+            ["192.0.2.11/24"], [("0.0.0.0/0", "192.0.2.1")])
+        self.assertEqual(
+            [("create", "192.0.2.11"), ("delete", "192.0.2.10")], self._log)
+
+    def test_update_static_network_config_repeated(self):
+        self._prepare_update(["198.51.100.10/24", "192.0.2.10/24"],
+                             "198.51.100.1")
+        self._update_static_network_config(
+            ["198.51.100.10/24"], "198.51.100.1",
+            ["192.0.2.10/24"], "192.0.2.1")
+        self._assert_network_config(
+            ["198.51.100.10/24"], [("0.0.0.0/0", "198.51.100.1")])
+        self.assertEqual([("delete", "192.0.2.10")], self._log)
+
+    def test_update_static_network_config_prefix_len(self):
+        self._prepare_update()
+        self._update_static_network_config(
+            ["192.0.2.10/25"], "192.0.2.1", ["192.0.2.10/24"], "192.0.2.1")
+        self._assert_network_config(
+            ["192.0.2.10/25"], [("0.0.0.0/0", "192.0.2.1")])
+
+    def test_update_static_network_config_off_subnet_gateway(self):
+        self._prepare_update()
+        self._update_static_network_config(
+            ["198.51.100.10/32"], "203.0.113.1",
+            ["192.0.2.10/24"], "192.0.2.1")
+        self._assert_network_config(
+            ["198.51.100.10/32"],
+            [("0.0.0.0/0", "203.0.113.1"), ("203.0.113.1/32", "on-link")])
+
+        self._update_static_network_config(
+            ["192.0.2.10/24"], "192.0.2.1",
+            ["198.51.100.10/32"], "203.0.113.1")
+        self._assert_network_config(
+            ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.1")])
+
+    def test_update_static_network_config_duplicate_address(self):
+        self._prepare_update()
+        self._addresses.new_state = 2
+        with self.assertRaisesRegex(
+                exception.CloudbaseInitException, "already in use"):
+            self._update_static_network_config(
+                ["192.0.2.11/24"], "192.0.2.1",
+                ["192.0.2.10/24"], "192.0.2.1")
+        self._assert_network_config(
+            ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.1")])
+
+    def test_update_static_network_config_tentative_address(self):
+        # The state does not change without a link
+        self._prepare_update()
+        self._addresses.new_state = 1
+        self._update_static_network_config(
+            ["192.0.2.11/24"], "192.0.2.1", ["192.0.2.10/24"], "192.0.2.1")
+        self._assert_network_config(
+            ["192.0.2.11/24"], [("0.0.0.0/0", "192.0.2.1")])
+        self.assertEqual(
+            self.windows_utils.DUPLICATE_ADDRESS_DETECTION_SECONDS,
+            self._sleep.call_count)
+
+    def test_update_static_network_config_gateway_fails(self):
+        for gateway in ("198.51.100.1", "203.0.113.1"):
+            self._prepare_update()
+            self._routes.failures = ["0.0.0.0/0"]
+            with self.assertRaises(WMIError):
+                self._update_static_network_config(
+                    ["198.51.100.10/24", "192.0.2.10/25"], gateway,
+                    ["192.0.2.10/24"], "192.0.2.1")
+            self._assert_network_config(
+                ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.1")])
+
+    def test_update_static_network_config_address_fails(self):
+        self._prepare_update()
+        self._addresses.failures = ["198.51.100.11"]
+        with self.assertRaises(WMIError):
+            self._update_static_network_config(
+                ["198.51.100.10/24", "198.51.100.11/24"], "198.51.100.1",
+                ["192.0.2.10/24"], "192.0.2.1")
+        self._assert_network_config(
+            ["192.0.2.10/24"], [("0.0.0.0/0", "192.0.2.1")])
+
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '.check_os_version', return_value=False)
+    def test_update_static_network_config_not_supported(self, _):
+        with self.assertRaises(exception.CloudbaseInitException):
+            self._winutils.update_static_network_config(
+                "Ethernet", ["192.0.2.10/24"], None, [], None)
+
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '._set_interface_dns')
+    def test_set_dns_nameservers(self, mock_set_interface_dns):
+        self._winutils.set_dns_nameservers("Ethernet", ["192.0.2.53"])
+        mock_set_interface_dns.assert_called_once_with(
+            "Ethernet", ["192.0.2.53"])
