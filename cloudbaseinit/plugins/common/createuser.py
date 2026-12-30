@@ -56,6 +56,9 @@ class BaseCreateUserPlugin(base.BasePlugin, metaclass=abc.ABCMeta):
 
         osutils = osutils_factory.get_os_utils()
         password = self._get_password(osutils)
+        keep_password = (
+            CONF.keep_existing_password and not (
+                CONF.inject_user_password and service.get_admin_password()))
 
         if CONF.rename_admin_user:
             admin_user_name = [u for u in osutils.enum_users()
@@ -67,21 +70,28 @@ class BaseCreateUserPlugin(base.BasePlugin, metaclass=abc.ABCMeta):
                          {'admin_user_name': admin_user_name,
                           'new_user_name': user_name})
                 osutils.rename_user(admin_user_name, user_name)
-                osutils.set_user_password(user_name, password)
+                if not keep_password:
+                    osutils.set_user_password(user_name, password)
             else:
                 LOG.info('"%s" is already the name of the builtin admin '
                          'user, skipping renaming', user_name)
         elif osutils.user_exists(user_name):
-            LOG.info('Setting password for existing user "%s"', user_name)
-            osutils.set_user_password(user_name, password)
+            if keep_password:
+                LOG.info('No password provided, keeping the password of the '
+                         'existing user "%s"', user_name)
+            else:
+                LOG.info('Setting password for existing user "%s"', user_name)
+                osutils.set_user_password(user_name, password)
         else:
             LOG.info('Creating user "%s" and setting password', user_name)
+            keep_password = False
             self.create_user(user_name, password, osutils)
 
             # TODO(alexpilotti): encrypt with DPAPI
             shared_data[constants.SHARED_DATA_PASSWORD] = password
 
-        self.post_create_user(user_name, password, osutils)
+        if not keep_password:
+            self.post_create_user(user_name, password, osutils)
 
         for group_name in CONF.groups:
             try:

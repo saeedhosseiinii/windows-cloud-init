@@ -144,6 +144,12 @@ class GlobalOptions(conf_base.Options):
                 help='Set the password provided in the configuration. '
                      'If False or no password is provided, a random one '
                      'will be set'),
+            cfg.BoolOpt(
+                'keep_existing_password', default=False,
+                help='If no password is provided, do not change the password '
+                     'of a user that already exists. A new user gets a '
+                     'random password in any case. Do not enable it for '
+                     'images with a well-known password'),
             cfg.StrOpt(
                 'first_logon_behaviour',
                 default=constant.CLEAR_TEXT_INJECTED_ONLY,
@@ -219,8 +225,10 @@ class GlobalOptions(conf_base.Options):
                 help='If set to `on_change`, the static network '
                      'configuration of the metadata is compared at every '
                      'boot with the one that was applied before, and the '
-                     'difference is applied. With `once` it is applied only '
-                     'once for every instance id'),
+                     'difference is applied. A new instance id applies only '
+                     'the network configuration too, if nothing else changed '
+                     'in the metadata. With `once` it is applied only once '
+                     'for every instance id'),
             cfg.ListOpt(
                 'user_data_plugins',
                 default=[

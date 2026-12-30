@@ -17,6 +17,7 @@ import unittest.mock as mock
 
 from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit.plugins.common import base
+from cloudbaseinit.plugins.common import constants
 from cloudbaseinit.plugins.common import createuser
 from cloudbaseinit.tests import testutils
 
@@ -141,3 +142,50 @@ class CreateUserPluginTests(unittest.TestCase):
     def test_execute_rename_admin_taken(self):
         self._test_execute(rename_admin_user=True,
                            rename_admin_taken=True)
+
+    @testutils.ConfPatcher('groups', [])
+    @testutils.ConfPatcher('keep_existing_password', True)
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    @mock.patch.object(CreateUserPlugin, 'create_user')
+    @mock.patch.object(CreateUserPlugin, 'post_create_user')
+    def _test_keep_existing_password(
+            self, mock_post_create_user, mock_create_user, mock_get_os_utils,
+            user_exists=True, metadata_password=None, rename_admin_user=False,
+            expected_set=False):
+        mock_osutils = mock_get_os_utils.return_value
+        mock_osutils.user_exists.return_value = user_exists
+        mock_osutils.enum_users.return_value = ["Administrator"]
+        mock_service = mock.Mock()
+        mock_service.get_admin_username.return_value = "Admin"
+        mock_service.get_admin_password.return_value = metadata_password
+        shared_data = {}
+
+        with testutils.ConfPatcher('rename_admin_user', rename_admin_user):
+            with testutils.LogSnatcher("cloudbaseinit.plugins.common."
+                                       "createuser"):
+                self._create_user.execute(mock_service, shared_data)
+
+        self.assertEqual(expected_set, mock_osutils.set_user_password.called)
+        self.assertEqual(expected_set or not user_exists,
+                         mock_post_create_user.called)
+        self.assertEqual(not user_exists, mock_create_user.called)
+        self.assertEqual(not user_exists,
+                         constants.SHARED_DATA_PASSWORD in shared_data)
+        self.assertEqual(rename_admin_user, mock_osutils.rename_user.called)
+
+    def test_keep_existing_password(self):
+        self._test_keep_existing_password()
+
+    def test_keep_existing_password_renamed_admin(self):
+        self._test_keep_existing_password(rename_admin_user=True)
+
+    def test_keep_existing_password_provided(self):
+        self._test_keep_existing_password(
+            metadata_password="Passw0rd", expected_set=True)
+
+    def test_keep_existing_password_provided_not_injected(self):
+        with testutils.ConfPatcher('inject_user_password', False):
+            self._test_keep_existing_password(metadata_password="Passw0rd")
+
+    def test_keep_existing_password_new_user(self):
+        self._test_keep_existing_password(user_exists=False)

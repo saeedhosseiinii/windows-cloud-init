@@ -36,6 +36,16 @@ default. The plugins in this list need to be safe to repeat:
     [DEFAULT]
     plugins_per_boot = cloudbaseinit.plugins.common.sethostname.SetHostNamePlugin
 
+To execute all the plugins again on the next start of the service, remove the
+saved status. It has to be run as an administrator, with the path of the
+installation:
+
+.. code-block:: none
+
+    cloudbase-init.exe --config-file "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf" --reset
+
+This also sets the user password and executes the scripts again.
+
 Just before the **MAIN** stage, the metadata service can report to the
 cloud service that the provision started. After the **MAIN** stage ended,
 the metadata service can report to the cloud service that the provisioning completed
@@ -135,10 +145,17 @@ the user will be forced to change the password only if the password is a
 clear text password, coming from the metadata. The last option is "no",
 when the user is never forced to change the password.
 
+If the metadata source can not receive the generated password, nobody knows it.
+With `keep_existing_password` set to *True*, the password of a user that already
+exists is not changed when no password is provided, as cloud-init does. A new
+user still gets a random password. Do not enable it for images with a
+well-known password: every instance would keep it.
+
 Config options:
 
     * username (string: "Admin")
     * inject_user_password (bool: True)
+    * keep_existing_password (bool: False)
     * first_logon_behaviour (string: "clear_text_injected_only")
     * user_password_length (int: 20)
 
@@ -190,9 +207,13 @@ that was applied before, and only the difference is applied:
     * NIC teams and VLANs are not updated.
     * Requires Windows 8 / Windows Server 2012 or above.
 
-If the metadata source changes the instance id together with the network
-configuration, as Proxmox VE does by default, all the plugins are executed
-again, whatever the value of this option is.
+Some metadata sources change the instance id together with the network
+configuration. Proxmox VE does it by default, because its instance id is a hash
+of the user data and the network configuration. A new instance id normally
+executes all the plugins again. With `on_change`, only the network
+configuration is applied if nothing else changed: the user data, the host name,
+the user name, the password, the public keys and the UUID of the machine
+(SMBIOS). If any of them changed, all the plugins are executed again.
 
 Notes:
 

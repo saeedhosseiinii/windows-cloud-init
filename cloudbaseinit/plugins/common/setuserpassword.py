@@ -78,6 +78,9 @@ class SetUserPasswordPlugin(base.BasePlugin):
             return None
 
         password, injected = self._get_password(service, shared_data)
+        if not password and CONF.keep_existing_password:
+            LOG.info('No password provided, the existing one is kept')
+            return None
         if not password:
             LOG.debug('Generating a random user password')
             password = osutils.generate_random_password(
