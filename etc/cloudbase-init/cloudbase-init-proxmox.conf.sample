@@ -26,6 +26,11 @@ inject_user_password = true
 # Cloud-Init tab still executes everything, like on a new instance.
 network_config_update = on_change
 
+# "configdrive2" has no MAC addresses, only eth0 for net0, eth1 for net1 and so
+# on. Windows can give the names of its adapters in another order, so use the
+# place of the virtual hardware, which Proxmox VE keeps in the order of netN.
+network_adapter_order = pci_location
+
 # Do not change what is not filled in on the Cloud-Init tab: the password is
 # kept if there is none, and WinRM is not configured. Remove this line if the
 # image has a well-known password, otherwise every guest keeps it.

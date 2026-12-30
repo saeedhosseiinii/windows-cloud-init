@@ -799,6 +799,92 @@ class TestNetworkConfigPlugin(unittest.TestCase):
             "bond_2920", "2920.3900", 3900)
 
 
+class TestNetworkAdapterOrder(unittest.TestCase):
+
+    INSTANCE_ID = "fake-instance"
+    # Windows gave the name that is sorted first to the second adapter
+    NET0 = ("Ethernet 2", "BC:24:11:00:00:00")
+    NET1 = ("Ethernet", "BC:24:11:00:00:01")
+
+    def setUp(self):
+        self._osutils = mock.MagicMock()
+        self._osutils.get_network_adapters.return_value = [
+            self.NET1, self.NET0]
+        self._osutils.get_network_adapter_pci_locations.return_value = {
+            self.NET0[1]: (0, 18, 0), self.NET1[1]: (0, 19, 0)}
+        self._osutils.get_network_adapter_name_by_mac_address = (
+            lambda mac: {mac: name for name, mac in
+                         (self.NET0, self.NET1)}[mac])
+        patcher = mock.patch("cloudbaseinit.osutils.factory.get_os_utils",
+                             return_value=self._osutils)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self._service = mock.MagicMock()
+        self._service.get_network_details_v2.return_value = None
+        self._service.get_network_details.return_value = [
+            network_model.NetworkDetails(
+                "eth%d" % index, None, "10.0.%d.2" % index, None,
+                "255.255.255.0", None, None, None, None, None)
+            for index in range(2)]
+        self._plugin = networkconfig.NetworkConfigPlugin()
+
+    def _get_addresses(self):
+        """Execute the plugin, return the address of each adapter name."""
+        self._plugin.execute(self._service, {
+            constants.SHARED_DATA_INSTANCE_ID: self.INSTANCE_ID})
+        return {call[0][0]: call[0][1] for call in
+                self._osutils.set_static_network_config.call_args_list}
+
+    def test_default_order(self):
+        self.assertEqual({"Ethernet": "10.0.0.2", "Ethernet 2": "10.0.1.2"},
+                         self._get_addresses())
+        self._osutils.get_network_adapter_pci_locations.assert_not_called()
+
+    @testutils.ConfPatcher("network_adapter_order", "pci_location")
+    def test_pci_location(self):
+        self.assertEqual({"Ethernet 2": "10.0.0.2", "Ethernet": "10.0.1.2"},
+                         self._get_addresses())
+
+    @testutils.ConfPatcher("network_adapter_order", "pci_location")
+    def test_pci_location_numbers(self):
+        self._osutils.get_network_adapter_pci_locations.return_value = {
+            self.NET0[1]: (0, 18, 0), self.NET1[1]: (0, 3, 0)}
+        self.assertEqual({"Ethernet": "10.0.0.2", "Ethernet 2": "10.0.1.2"},
+                         self._get_addresses())
+
+    @testutils.ConfPatcher("network_adapter_order", "pci_location")
+    def test_unknown_pci_location(self):
+        self._osutils.get_network_adapter_pci_locations.return_value[
+            self.NET1[1]] = None
+        with testutils.LogSnatcher("cloudbaseinit.plugins.common."
+                                   "networkconfig") as snatcher:
+            addresses = self._get_addresses()
+        self.assertEqual({"Ethernet": "10.0.0.2", "Ethernet 2": "10.0.1.2"},
+                         addresses)
+        self.assertIn("The PCI location of these network adapters is unknown, "
+                      "the adapters are sorted by name: ['Ethernet']",
+                      snatcher.output)
+
+    @testutils.ConfPatcher("network_adapter_order", "pci_location")
+    @testutils.ConfPatcher("network_config_update", "on_change")
+    def test_update_uses_the_same_order(self):
+        self._get_addresses()
+        saved_config = self._osutils.set_config_value.call_args[0][1]
+        self._osutils.get_config_value.return_value = saved_config
+        self._service.get_network_details.return_value[0] = (
+            network_model.NetworkDetails(
+                "eth0", None, "10.0.0.3", None, "255.255.255.0", None,
+                None, None, None, None))
+        self._osutils.is_dhcp_enabled.return_value = False
+
+        self._plugin.update(self._service, {
+            constants.SHARED_DATA_INSTANCE_ID: self.INSTANCE_ID})
+        self._osutils.update_static_network_config.assert_called_once_with(
+            "Ethernet 2", ["10.0.0.3/24"], None, ["10.0.0.2/24"], [],
+            restore_dhcp=False)
+
+
 class TestNetworkConfigPluginUpdate(unittest.TestCase):
 
     MAC = "52:54:00:00:00:01"

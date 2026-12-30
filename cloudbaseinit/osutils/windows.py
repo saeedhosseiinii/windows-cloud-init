@@ -808,8 +808,7 @@ class WindowsUtils(base.BaseOSUtils):
                 "Cannot set host name: %r")
         return True
 
-    def get_network_adapters(self):
-        """Return available adapters as a list of tuples of (name, mac)."""
+    def _query_network_adapters(self):
         conn = wmi.WMI(moniker='//./root/cimv2')
         # Get Ethernet adapters only
         wql = ('SELECT * FROM Win32_NetworkAdapter WHERE '
@@ -818,8 +817,36 @@ class WindowsUtils(base.BaseOSUtils):
         if self.check_os_version(6, 0):
             wql += ' AND PhysicalAdapter = True'
 
-        q = conn.query(wql)
-        return [(r.NetConnectionID, r.MACAddress) for r in q]
+        return conn.query(wql)
+
+    def get_network_adapters(self):
+        """Return available adapters as a list of tuples of (name, mac)."""
+        return [(r.NetConnectionID, r.MACAddress)
+                for r in self._query_network_adapters()]
+
+    @staticmethod
+    def _get_pci_location(pnp_device_id):
+        """Get the (bus, device, function) of a device, None if unknown."""
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                'SYSTEM\\CurrentControlSet\\Enum\\%s' %
+                                pnp_device_id) as key:
+                location = winreg.QueryValueEx(key, "LocationInformation")[0]
+        except OSError:
+            return None
+        # The numbers at the end do not depend on the language of Windows:
+        # "@System32\drivers\pci.sys,#65536;PCI bus %1, ...;(0,18,0)"
+        match = re.search(r"\((\d+),(\d+),(\d+)\)$", location)
+        return tuple(int(value) for value in match.groups()) if match else None
+
+    def get_network_adapter_pci_locations(self):
+        """Return the PCI location of the available adapters by MAC address.
+
+        The location is a tuple of (bus, device, function), or None if it is
+        unknown.
+        """
+        return {r.MACAddress: self._get_pci_location(r.PNPDeviceID)
+                for r in self._query_network_adapters()}
 
     def get_dhcp_hosts_in_use(self):
         dhcp_hosts = []

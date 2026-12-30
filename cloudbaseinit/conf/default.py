@@ -240,6 +240,17 @@ class GlobalOptions(conf_base.Options):
                      'the network configuration too, if nothing else changed '
                      'in the metadata. With `once` it is applied only once '
                      'for every instance id'),
+            cfg.StrOpt(
+                'network_adapter_order',
+                default=constant.NETWORK_ADAPTER_ORDER_NAME,
+                choices=[constant.NETWORK_ADAPTER_ORDER_NAME,
+                         constant.NETWORK_ADAPTER_ORDER_PCI_LOCATION],
+                help='The order in which the network adapters are matched '
+                     'with `eth0`, `eth1` and so on, if the metadata has no '
+                     'MAC addresses. `name` uses the names that Windows gave '
+                     'to the adapters, which can be in any order. '
+                     '`pci_location` uses the PCI bus, device and function '
+                     'numbers of the virtual hardware'),
             cfg.ListOpt(
                 'user_data_plugins',
                 default=[

@@ -212,6 +212,20 @@ too if they are enabled and exposed to the metadata.
 The purpose of this plugin is to configure network adapters, for which the
 DHCP server is disabled, to have internet access and static IPs.
 
+Metadata without MAC addresses, with names like `eth0` and `eth1`, is matched
+by the position of the adapter. By default this is the position in the list of
+the adapter names, for example "Ethernet" and "Ethernet 2". Windows does not
+always give these names in the order of the virtual hardware. To use the PCI
+bus, device and function numbers of the adapters instead, set:
+
+::
+
+    network_adapter_order = pci_location
+
+If the PCI location of an adapter is unknown, a warning is logged and the names
+are used. `eth1` is always the second adapter that Windows has, also if the
+hypervisor calls that one `net2`.
+
 NIC teaming (bonding) is supported and uses `NetLBFO <https://docs.microsoft.com/en-us/windows-server/networking/technologies/nic-teaming/nic-teaming>`_ implementation.
 
 By default the network configuration is applied once for every instance id. If

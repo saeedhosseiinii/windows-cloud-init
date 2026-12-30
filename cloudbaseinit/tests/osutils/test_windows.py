@@ -727,6 +727,36 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self._test_get_network_adapters(True)
 
     @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '.check_os_version', mock.Mock(return_value=True))
+    def _test_get_network_adapter_pci_locations(self, location, expected):
+        self._wmi_mock.WMI.return_value.query.return_value = [
+            mock.Mock(MACAddress="BC:24:11:00:00:01",
+                      PNPDeviceID="PCI\\VEN_1AF4&DEV_1000\\3&267A616A&0&90")]
+        if isinstance(location, Exception):
+            self._winreg_mock.OpenKey.side_effect = location
+        else:
+            self._winreg_mock.QueryValueEx.return_value = (location, 1)
+
+        self.assertEqual({"BC:24:11:00:00:01": expected},
+                         self._winutils.get_network_adapter_pci_locations())
+        self._winreg_mock.OpenKey.assert_called_once_with(
+            self._winreg_mock.HKEY_LOCAL_MACHINE,
+            "SYSTEM\\CurrentControlSet\\Enum\\"
+            "PCI\\VEN_1AF4&DEV_1000\\3&267A616A&0&90")
+
+    def test_get_network_adapter_pci_locations(self):
+        self._test_get_network_adapter_pci_locations(
+            "@System32\\drivers\\pci.sys,#65536;PCI bus %1, device %2, "
+            "function %3;(0,18,0)", (0, 18, 0))
+
+    def test_get_network_adapter_pci_locations_unknown_format(self):
+        self._test_get_network_adapter_pci_locations(
+            "Virtual Machine Bus", None)
+
+    def test_get_network_adapter_pci_locations_no_value(self):
+        self._test_get_network_adapter_pci_locations(OSError(), None)
+
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
                 '._get_network_adapter')
     def _test_enable_network_adapter(self, mock_get_network_adapter, enabled):
         self._winutils.enable_network_adapter(

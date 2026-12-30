@@ -58,17 +58,32 @@ def _name2idx(name):
     return int(match.group(1))
 
 
+def _sort_adapters(network_adapters):
+    """Sort the adapters in the order of the interfaces in the metadata."""
+    if (CONF.network_adapter_order ==
+            constant.NETWORK_ADAPTER_ORDER_PCI_LOCATION):
+        osutils = osutils_factory.get_os_utils()
+        locations = osutils.get_network_adapter_pci_locations()
+        unknown = [name for name, mac in network_adapters
+                   if not locations.get(mac)]
+        if not unknown:
+            return sorted(network_adapters, key=lambda arg: locations[arg[1]])
+        LOG.warning("The PCI location of these network adapters is unknown, "
+                    "the adapters are sorted by name: %s", unknown)
+    return sorted(network_adapters, key=lambda arg: arg[0])
+
+
 def _preprocess_nics(network_details, network_adapters):
     """Check NICs and fill missing data if possible."""
     # Initial checks.
     if not network_adapters:
         raise exception.CloudbaseInitException(
             "no network adapters available")
-    # Sort VM adapters by name (assuming that those
+    # Sort VM adapters (assuming that those
     # from the context are in correct order).
     # Do this for a better matching by order
     # if hardware address is missing.
-    network_adapters = sorted(network_adapters, key=lambda arg: arg[0])
+    network_adapters = _sort_adapters(network_adapters)
     refined_network_details = []    # store here processed interfaces
     # Check and update every NetworkDetails object.
     total = len(network_adapters)
