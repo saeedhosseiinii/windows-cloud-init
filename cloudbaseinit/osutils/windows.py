@@ -1085,19 +1085,19 @@ class WindowsUtils(base.BaseOSUtils):
                 {"gateway": gateway, "name": name, "ip": address})
             gateway = gateway_ip = None
 
-        # Windows refuses a DefaultGateway outside the address subnet, unless
-        # it is an IPv6 link-local address.
-        is_gateway_on_link = (
-            not gateway_ip or gateway_ip in ip_network or
-            (gateway_ip.version == 6 and gateway_ip.is_link_local()))
+        # Windows refuses a DefaultGateway outside the address subnet, also an
+        # IPv6 link-local one.
+        is_gateway_in_subnet = not gateway_ip or gateway_ip in ip_network
 
         conn.MSFT_NetIPAddress.create(
             AddressFamily=family, InterfaceAlias=name, IPAddress=address,
             PrefixLength=prefix_len,
-            DefaultGateway=gateway if is_gateway_on_link else None)
+            DefaultGateway=gateway if is_gateway_in_subnet else None)
 
-        if not is_gateway_on_link:
-            WindowsUtils._add_on_link_route(conn, name, family, gateway)
+        if not is_gateway_in_subnet:
+            # An IPv6 link-local gateway is always on-link
+            if not (gateway_ip.version == 6 and gateway_ip.is_link_local()):
+                WindowsUtils._add_on_link_route(conn, name, family, gateway)
             conn.MSFT_NetRoute.create(
                 AddressFamily=family, InterfaceAlias=name,
                 DestinationPrefix=(

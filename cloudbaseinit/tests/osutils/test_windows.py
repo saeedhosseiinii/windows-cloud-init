@@ -976,7 +976,8 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
             self._wmi_mock.reset_mock()
             self._test_set_static_network_config(
                 ipv6=True, prefix_len_or_netmask=prefix_len,
-                gateway="fe80::1", expected_gateway="fe80::1")
+                gateway="fe80::1", expected_routes=[
+                    {"DestinationPrefix": "::/0", "NextHop": "fe80::1"}])
 
     def test_set_static_network_config_gateway_wrong_family(self):
         for ipv6, gateway in ((False, "2001:db8::1"), (True, "10.10.10.1")):
