@@ -100,6 +100,26 @@ class UsersPluginTests(unittest.TestCase):
                         "or create_home are set")
             self.assertEqual(expected, str(cm.exception))
 
+    @mock.patch(MODPATH + '.UsersPlugin._create_user_logon')
+    def test__create_user_inactive_no_create_home(self, mock_user_logon):
+        fake_user = {
+            'name': 'fake_user',
+            'inactive': True,
+            'no_create_home': True,
+            'passwd': 'Passw0rd'
+        }
+        mock_os_utils = mock.MagicMock()
+        mock_os_utils.get_maximum_password_length.return_value = 20
+        mock_os_utils.user_exists.return_value = False
+
+        self.users_plugin._create_user(fake_user, mock_os_utils)
+
+        mock_os_utils.create_user.assert_called_once_with('fake_user',
+                                                          'Passw0rd')
+        mock_os_utils.set_user_info.assert_called_once_with(
+            'fake_user', full_name=None, expire_interval=None, disabled=True)
+        self.assertFalse(mock_user_logon.called)
+
     @mock.patch(MODPATH + '.UsersPlugin._create_user')
     @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
     def test_process_user(self, mock_get_os_utils, mock_create_user):
