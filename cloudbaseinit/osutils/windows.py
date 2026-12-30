@@ -1023,31 +1023,52 @@ class WindowsUtils(base.BaseOSUtils):
                 {"route": existing_route.DestinationPrefix, "name": name})
             existing_route.Delete_()
 
+        ip_network = netaddr.IPNetwork(u"%s/%s" % (address, prefix_len))
+        gateway_ip = netaddr.IPAddress(gateway) if gateway else None
+        if gateway_ip and gateway_ip.version != ip_network.version:
+            LOG.warning(
+                "Ignoring gateway \"%(gateway)s\" on adapter \"%(name)s\": "
+                "its IP version does not match the address \"%(ip)s\"",
+                {"gateway": gateway, "name": name, "ip": address})
+            gateway = gateway_ip = None
+
+        # Windows refuses a DefaultGateway outside the address subnet, unless
+        # it is an IPv6 link-local address.
+        is_gateway_on_link = (
+            not gateway_ip or gateway_ip in ip_network or
+            (gateway_ip.version == 6 and gateway_ip.is_link_local()))
+
         conn.MSFT_NetIPAddress.create(
             AddressFamily=family, InterfaceAlias=name, IPAddress=address,
-            PrefixLength=prefix_len)
+            PrefixLength=prefix_len,
+            DefaultGateway=gateway if is_gateway_on_link else None)
 
-        if gateway:
-            gw_is_v4 = netaddr.valid_ipv4(gateway)
-            gw_is_v6 = netaddr.valid_ipv6(gateway)
-            addr_is_v4 = (family == AF_INET)
+        if not is_gateway_on_link:
+            WindowsUtils._add_off_subnet_gateway(conn, name, family, gateway)
 
-            if (gw_is_v4 and addr_is_v4) or (gw_is_v6 and not addr_is_v4):
-                gw_prefix_len = "32" if gw_is_v4 else "128"
-                defroute = "0.0.0.0/0" if gw_is_v4 else "::/0"
+    @staticmethod
+    def _add_off_subnet_gateway(conn, name, family, gateway):
+        LOG.debug(
+            "Gateway \"%(gateway)s\" is outside the address subnet, adding "
+            "its routes to adapter \"%(name)s\"",
+            {"gateway": gateway, "name": name})
+        host_prefix_len, default_route = (
+            (128, u"::/0") if family == AF_INET6 else (32, u"0.0.0.0/0"))
 
-                # Create on-link route to the gateway so it is reachable
-                # even when it is outside the address subnet (e.g. /32).
-                try:
-                    conn.MSFT_NetRoute.create(
-                        AddressFamily=family, InterfaceAlias=name,
-                        DestinationPrefix="%s/%s" % (gateway, gw_prefix_len))
-                except Exception:
-                    pass
+        try:
+            conn.MSFT_NetRoute.create(
+                AddressFamily=family, InterfaceAlias=name,
+                DestinationPrefix=u"%s/%s" % (gateway, host_prefix_len))
+        except Exception as ex:
+            # The default route decides if the gateway can be used
+            LOG.warning(
+                "Cannot add the on-link route to gateway \"%(gateway)s\" on "
+                "adapter \"%(name)s\": %(err)s",
+                {"gateway": gateway, "name": name, "err": ex})
 
-                conn.MSFT_NetRoute.create(
-                    AddressFamily=family, InterfaceAlias=name,
-                    DestinationPrefix=defroute, NextHop=gateway)
+        conn.MSFT_NetRoute.create(
+            AddressFamily=family, InterfaceAlias=name,
+            DestinationPrefix=default_route, NextHop=gateway)
 
     def set_static_network_config(self, name, address, prefix_len_or_netmask,
                                   gateway, dnsnameservers):
