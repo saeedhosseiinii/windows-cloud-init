@@ -3,7 +3,8 @@
 # This is not a complete configuration file. Add these lines to the [DEFAULT]
 # section of the cloudbase-init.conf file that the installer created, and
 # replace the lines with the same name. All the paths of the installer stay.
-# Use the same metadata_services in cloudbase-init-unattend.conf.
+# The [nocloud] section goes to the end of the file. Use the same
+# metadata_services and [nocloud] section in cloudbase-init-unattend.conf.
 
 [DEFAULT]
 
@@ -35,3 +36,10 @@ change_only_provided_settings = true
 # and Remote Desktop with Network Level Authentication can refuse such a logon.
 # The password also stays readable on the Cloud-Init drive, so change it later.
 first_logon_behaviour = no
+
+# Only for "citype: nocloud". Proxmox VE writes this drive without the long
+# names that Windows reads, so Windows does not see "meta-data".
+[nocloud]
+metadata_file = META_DATA
+userdata_file = USER_DATA
+network_file = NETWORK_CONFIG
