@@ -670,6 +670,28 @@ class TestNetworkConfigPlugin(unittest.TestCase):
                        replace_existing=True)],
             mock_os_utils.set_static_network_config.call_args_list)
 
+    @mock.patch("cloudbaseinit.osutils.factory.get_os_utils")
+    def test_process_network_details_v2_twice(self, mock_get_os_utils):
+        networks = [
+            network_model.Network(
+                link="eth0", address_cidr=address, dns_nameservers=[],
+                routes=[network_model.Route("0.0.0.0/0", "192.0.2.1")])
+            for address in ("192.0.2.10/24", "192.0.2.11/24")]
+        details = network_model.NetworkDetailsV2(
+            links=[], networks=networks, services=[])
+        plugin = networkconfig.NetworkConfigPlugin()
+
+        plugin._process_network_details_v2(details)
+        plugin._process_network_details_v2(details)
+
+        self.assertEqual(
+            [mock.call("eth0", "192.0.2.10", "24", "192.0.2.1", [],
+                       replace_existing=True),
+             mock.call("eth0", "192.0.2.11", "24", None, [],
+                       replace_existing=False)] * 2,
+            mock_get_os_utils.return_value.
+            set_static_network_config.call_args_list)
+
     def test_execute_nocloud_v1_multiple_gateways(self):
         with testutils.LogSnatcher('cloudbaseinit.plugins.'
                                    'common.networkconfig') as snatcher:
