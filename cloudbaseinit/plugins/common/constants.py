@@ -11,6 +11,8 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+#
+#    Modified by the windows-cloud-init contributors.
 
 SHARED_DATA_USERNAME = "admin_user"
 SHARED_DATA_PASSWORD = "admin_password"

@@ -1,4 +1,5 @@
 // Copyright (c) 2012 Cloudbase Solutions Srl. All rights reserved.
+// Modified by the windows-cloud-init contributors.
 
 var MsiViewModify =
 {

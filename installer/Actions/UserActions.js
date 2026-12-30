@@ -1,4 +1,5 @@
 // Copyright (c) 2014 Cloudbase Solutions Srl. All rights reserved.
+// Modified by the windows-cloud-init contributors.
 
 // Common.js is put in front of this file by the build.
 
