@@ -251,7 +251,8 @@ class TestInitManager(unittest.TestCase):
         requirements_calls = [mock.call(self.osutils, plugin)
                               for plugin in plugins]
         exec_plugin_calls = [mock.call(self.osutils, service, plugin,
-                                       instance_id, {})
+                                       instance_id,
+                                       {'instance_id': instance_id})
                              for plugin in plugins]
 
         with testutils.LogSnatcher('cloudbaseinit.init') as snatcher:

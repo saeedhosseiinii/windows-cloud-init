@@ -3355,3 +3355,55 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self._winutils.set_dns_nameservers("Ethernet", ["192.0.2.53"])
         mock_set_interface_dns.assert_called_once_with(
             "Ethernet", ["192.0.2.53"])
+
+    def _prepare_registry(self, keys):
+        def open_key(hive, name, *args):
+            if name not in keys:
+                raise FileNotFoundError(name)
+            key = mock.MagicMock()
+            key.__enter__.return_value = name
+            return key
+
+        def get_subkeys(name):
+            prefix = name + "\\"
+            return [key[len(prefix):] for key in keys
+                    if key.startswith(prefix) and
+                    "\\" not in key[len(prefix):]]
+
+        def delete_key(hive, name):
+            self.assertEqual([], get_subkeys(name))
+            keys.remove(name)
+
+        self._winreg_mock.OpenKey.side_effect = open_key
+        self._winreg_mock.QueryInfoKey.side_effect = (
+            lambda name: (len(get_subkeys(name)), 0, 0))
+        self._winreg_mock.EnumKey.side_effect = (
+            lambda name, index: get_subkeys(name)[index])
+        self._winreg_mock.DeleteKey.side_effect = delete_key
+
+    def test_delete_config(self):
+        root = "SOFTWARE\\Cloudbase Solutions\\Cloudbase-Init"
+        first = [root + "\\id1", root + "\\id1\\Plugins"]
+        second = [root + "\\id10", root + "\\id10\\Plugins"]
+        keys = ["SOFTWARE\\Cloudbase Solutions", root] + first + second
+        self._prepare_registry(keys)
+
+        self._winutils.delete_config_section("missing")
+        self._winutils.delete_config_section("id1")
+        self.assertEqual(
+            ["SOFTWARE\\Cloudbase Solutions", root] + second, keys)
+
+        self._winutils.delete_all_config()
+        self.assertEqual(["SOFTWARE\\Cloudbase Solutions"], keys)
+
+    def test_get_machine_uuid(self):
+        conn = self._wmi_mock.WMI.return_value
+        machine_uuid = "4C4C4544-0000-2010-8020-80C04F202020"
+        for value, expected in (
+                (machine_uuid.lower(), machine_uuid),
+                ("00000000-0000-0000-0000-000000000000", None),
+                ("FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", None),
+                (None, None)):
+            conn.Win32_ComputerSystemProduct.return_value = [
+                mock.Mock(UUID=value)]
+            self.assertEqual(expected, self._winutils.get_machine_uuid())

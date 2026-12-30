@@ -1347,6 +1347,35 @@ class WindowsUtils(base.BaseOSUtils):
         except WindowsError:
             return None
 
+    @staticmethod
+    def _delete_registry_key(key_name):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_name, 0,
+                                winreg.KEY_ALL_ACCESS) as key:
+                subkeys_count = winreg.QueryInfoKey(key)[0]
+                subkeys = [winreg.EnumKey(key, i)
+                           for i in range(subkeys_count)]
+        except FileNotFoundError:
+            return
+        for subkey in subkeys:
+            WindowsUtils._delete_registry_key(key_name + "\\" + subkey)
+        winreg.DeleteKey(winreg.HKEY_LOCAL_MACHINE, key_name)
+
+    def delete_config_section(self, section):
+        self._delete_registry_key(
+            self._get_config_key_name(section).rstrip("\\"))
+
+    def delete_all_config(self):
+        self._delete_registry_key(self._config_key.rstrip("\\"))
+
+    def get_machine_uuid(self):
+        conn = wmi.WMI(moniker='//./root/cimv2')
+        for product in conn.Win32_ComputerSystemProduct():
+            machine_uuid = (product.UUID or "").upper()
+            # Some firmwares have a placeholder with only zeros or only ones
+            if machine_uuid.replace("-", "").strip("0").strip("F"):
+                return machine_uuid
+
     def wait_for_boot_completion(self):
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,

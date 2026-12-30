@@ -136,6 +136,15 @@ class BaseOSUtils(object):
     def get_config_value(self, name, section=None):
         raise NotImplementedError()
 
+    def delete_config_section(self, section):
+        raise NotImplementedError()
+
+    def delete_all_config(self):
+        raise NotImplementedError()
+
+    def get_machine_uuid(self):
+        """Get the UUID of the (virtual) hardware, None if it has none."""
+
     def wait_for_boot_completion(self):
         pass
 

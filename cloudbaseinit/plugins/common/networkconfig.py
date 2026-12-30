@@ -24,6 +24,7 @@ from cloudbaseinit import exception
 from cloudbaseinit.models import network as network_model
 from cloudbaseinit.osutils import factory as osutils_factory
 from cloudbaseinit.plugins.common import base as plugin_base
+from cloudbaseinit.plugins.common import constants as plugin_constant
 from cloudbaseinit.utils import network
 
 
@@ -443,7 +444,7 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             return False
 
         osutils = osutils_factory.get_os_utils()
-        instance_id = service.get_instance_id()
+        instance_id = shared_data[plugin_constant.SHARED_DATA_INSTANCE_ID]
         saved_config = osutils.get_config_value(
             APPLIED_CONFIG_NAME, instance_id)
         if not saved_config:
@@ -484,12 +485,12 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
 
     def execute(self, service, shared_data):
         result = self._execute(service)
-        if self.is_update_enabled() and service.get_instance_id():
+        if self.is_update_enabled():
+            instance_id = shared_data[plugin_constant.SHARED_DATA_INSTANCE_ID]
             config = self._get_config(service)
-            if config is not None:
+            if instance_id and config is not None:
                 self._save_applied_config(
-                    osutils_factory.get_os_utils(), service.get_instance_id(),
-                    config)
+                    osutils_factory.get_os_utils(), instance_id, config)
         return result
 
     def _execute(self, service):
