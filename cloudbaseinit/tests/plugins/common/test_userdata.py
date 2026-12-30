@@ -183,6 +183,39 @@ class UserDataPluginTest(unittest.TestCase):
         self._test_process_user_data(user_data=b'Content-Type: multipart',
                                      reboot=False)
 
+    @mock.patch('cloudbaseinit.plugins.common.userdataplugins.factory.'
+                'load_plugins')
+    @mock.patch('cloudbaseinit.plugins.common.userdata.UserDataPlugin'
+                '._parse_mime')
+    @mock.patch('cloudbaseinit.plugins.common.userdata.UserDataPlugin'
+                '._process_part')
+    def _test_process_user_data_multipart_status(
+            self, mock_process_part, mock_parse_mime, mock_load_plugins,
+            part_results, expected_result, expected_parts):
+        mock_parse_mime.return_value = [mock.Mock() for _ in part_results]
+        mock_process_part.side_effect = part_results
+
+        response = self._userdata._process_user_data(
+            user_data=b'Content-Type: multipart', service=mock.Mock())
+
+        self.assertEqual(expected_result, response)
+        self.assertEqual(expected_parts, mock_process_part.call_count)
+
+    def test_process_user_data_multipart_keeps_next_boot_status(self):
+        self._test_process_user_data_multipart_status(
+            part_results=[(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, False),
+                          (base.PLUGIN_EXECUTION_DONE, False)],
+            expected_result=(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, False),
+            expected_parts=2)
+
+    def test_process_user_data_multipart_next_boot_then_reboot(self):
+        self._test_process_user_data_multipart_status(
+            part_results=[(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, False),
+                          (base.PLUGIN_EXECUTION_DONE, True),
+                          (base.PLUGIN_EXECUTION_DONE, False)],
+            expected_result=(base.PLUGIN_EXECUTE_ON_NEXT_BOOT, True),
+            expected_parts=2)
+
     def test_process_user_data_non_multipart(self):
         self._test_process_user_data(user_data=b'Content-Type: non-multipart',
                                      reboot=False)

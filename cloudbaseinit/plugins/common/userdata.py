@@ -111,9 +111,9 @@ class UserDataPlugin(base.BasePlugin):
             user_handlers = {}
 
             for part in self._parse_mime(user_data):
-                (plugin_status, reboot) = self._process_part(part,
-                                                             user_data_plugins,
-                                                             user_handlers)
+                (new_plugin_status, reboot) = self._process_part(
+                    part, user_data_plugins, user_handlers)
+                plugin_status = max(plugin_status, new_plugin_status)
                 if reboot:
                     break
 
