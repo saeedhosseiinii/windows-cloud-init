@@ -345,7 +345,7 @@ Config options for `default` section:
 
 
 Canonical MAAS
------------
+--------------
 
 .. class:: cloudbaseinit.metadata.services.maasservice.MaaSHttpService
 
