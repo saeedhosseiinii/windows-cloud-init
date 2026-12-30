@@ -1217,7 +1217,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         mock_set_credentials.assert_called_once_with(
             self._winutils._service_name, service_username,
             mock.sentinel.password)
-        self.assertEqual(mock_generate_password.call_count, 1)
+        mock_generate_password.assert_called_once_with(20)
         self.assertTrue(response)
 
     def test_reset_service_password(self):
@@ -2347,7 +2347,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self.assertEqual(mock.sentinel.execute_process, result)
 
     def test_get_password_maximum_length(self):
-        self.assertEqual(20, self._winutils.get_maximum_password_length())
+        self.assertEqual(127, self._winutils.get_maximum_password_length())
 
     @mock.patch('cloudbaseinit.osutils.windows.windows_tz')
     def test_set_timezone_fails(self, mock_windows_tz):

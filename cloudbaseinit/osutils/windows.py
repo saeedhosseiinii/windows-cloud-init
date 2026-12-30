@@ -426,6 +426,7 @@ class WindowsUtils(base.BaseOSUtils):
     SM_SHUTTINGDOWN = 0x2000
 
     _LOCAL_ADMINISTRATORS_SID = "S-1-5-32-544"
+    _SERVICE_PASSWORD_LENGTH = 20
 
     def __init__(self):
         self._network_team_manager = None
@@ -1323,8 +1324,8 @@ class WindowsUtils(base.BaseOSUtils):
             return None
 
         LOG.debug('Resetting password for service user: %s', service_username)
-        maximum_length = self.get_maximum_password_length()
-        password = self.generate_random_password(maximum_length)
+        password = self.generate_random_password(
+            self._SERVICE_PASSWORD_LENGTH)
         self.set_user_password(username, password)
         self.set_service_credentials(
             self._service_name, service_username, password)
@@ -1768,7 +1769,8 @@ class WindowsUtils(base.BaseOSUtils):
                                     decode_output=decode_output, shell=shell)
 
     def get_maximum_password_length(self):
-        return 20
+        # PWLEN (256 bytes) from lmcons.h, without the null terminator
+        return 127
 
     def set_timezone(self, timezone_name):
         windows_name = windows_tz.tz_win.get(timezone_name)
