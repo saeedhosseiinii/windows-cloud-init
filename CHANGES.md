@@ -8,8 +8,10 @@ the author of every change.
 The options, paths and defaults of Cloudbase-Init are kept, except for the section
 "Before you upgrade". Everything in "New options" is off by default.
 
-**State:** the unit tests pass on Linux with a simulated Windows. This version has not been
-tested on a real Windows yet, so do not use it in production.
+**State:** beta. The Python package was tested in virtual machines on Proxmox VE 8.4, inside an
+installation of the official version 1.1.8. The full test list ran on Windows Server 2022. The
+network update, the first boot and a power cut during the update were also tested on Server 2019
+and 2025. Not tested yet: the installer of this version, and a Windows in another language.
 
 ## Before you upgrade
 
@@ -62,6 +64,7 @@ Network:
 - A network configuration without a MAC address (#154, needs the exact name of the adapter)
 - Crashes with an adapter that has only IPv6, or DHCP without an IPv4 address
 - An adapter that is not ready when DHCP is enabled is tried again
+- An IPv6 link-local gateway, for example `fe80::1`, failed with error 87
 
 Users and passwords:
 
@@ -106,7 +109,17 @@ Thanks to their authors.
 
 ## Known limits
 
-- With `on_change`, NIC teams and VLANs are not updated.
+- With `on_change`, NIC teams and VLANs are not updated, and a change from a static address to
+  DHCP changes nothing.
+- With `on_change`, a new address that is already in use is refused. The old address stays, and
+  the next boot tries again.
+- With `on_change`, the update stops with an error if Windows still has an old route that is equal
+  to the new one. This was seen once, on Server 2016, and could not be repeated.
+- A config drive of Proxmox VE has no MAC addresses. With two or more adapters, an address can be
+  set on the wrong adapter if Windows lists them in another order. The official version does the
+  same. A NoCloud drive (`citype=nocloud`) has the MAC addresses.
+- A config drive with two `iface` blocks for one adapter and IP version: only the last address
+  is set.
 - After `on_change` is enabled, the service has to run once before the network changes.
 - With `change_only_provided_settings`, a first boot that is stopped between creating the user
   and setting the password can leave a user with an unknown password.
