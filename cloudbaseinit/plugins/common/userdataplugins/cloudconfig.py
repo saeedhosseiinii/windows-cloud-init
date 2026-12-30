@@ -87,9 +87,12 @@ class CloudConfigPluginExecutor(object):
                 continue
 
             try:
-                requires_reboot = method(value)
-                if requires_reboot:
-                    reboot = execcmd.RET_END
+                result = method(value)
+                if result is True:
+                    result = execcmd.RET_END
+                # The exit codes are bit flags, so the result asks for
+                # everything that at least one of the plugins asked for.
+                reboot |= result or execcmd.NO_REBOOT
             except Exception:
                 LOG.exception("Processing plugin %s failed", plugin_name)
         return reboot
