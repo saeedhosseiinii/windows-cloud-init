@@ -17,8 +17,12 @@
 import unittest
 import unittest.mock as mock
 
+from cloudbaseinit import init
 from cloudbaseinit.plugins.common import base
 from cloudbaseinit.plugins.common import sethostname
+from cloudbaseinit.plugins.common.userdataplugins.cloudconfigplugins import (
+    set_hostname
+)
 from cloudbaseinit.tests import testutils
 
 
@@ -62,6 +66,40 @@ class SetHostNamePluginPluginTests(unittest.TestCase):
 
     def test_execute_during_setup(self):
         self._test_execute(hostname_exists=True, setup_in_progress=True)
+
+    @mock.patch('platform.node')
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    def test_user_data_name_wins(self, mock_get_os_utils, mock_node):
+        config = {}
+        names = []
+        osutils = mock_get_os_utils.return_value
+        osutils.get_config_value.side_effect = (
+            lambda name, section: config.get((section, name)))
+        osutils.set_config_value.side_effect = (
+            lambda name, value, section: config.update(
+                {(section, name): value}))
+        osutils.set_host_name.side_effect = (
+            lambda name: names.append(name) or True)
+        mock_node.side_effect = lambda: names[-1] if names else 'template'
+        service = mock.Mock()
+        service.get_host_name.return_value = 'metadata'
+        manager = init.InitManager()
+
+        def run():
+            return manager._exec_plugin(
+                osutils, service, self._sethostname_plugin, 'instance', {})
+
+        osutils.is_setup_in_progress.return_value = True
+        self.assertEqual((True, True), run())
+
+        osutils.is_setup_in_progress.return_value = False
+        names.append('DESKTOP-1')
+        self.assertEqual((True, True), run())
+        self.assertEqual('metadata', names[-1])
+
+        set_hostname.SetHostnamePlugin().process('user-data')
+        self.assertEqual((True, None), run())
+        self.assertEqual('user-data', names[-1])
 
     def test_execute_no_hostname(self):
         self._test_execute(hostname_exists=False)

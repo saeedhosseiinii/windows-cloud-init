@@ -121,6 +121,13 @@ data are not used for this, there the user data plugin sets the name as before.
 In "cloudbase-init-unattend.conf" this sets the name during the Sysprep phase,
 so the user data plugin does not have to restart Windows for it.
 
+If the metadata and the user data have different host names, the name of the user
+data wins. The name of the metadata is set first, so this takes one more restart.
+
+Windows 11 gives itself a random name at the end of its setup. A name that was
+set during the Sysprep phase is set again after that, which takes one more
+restart.
+
 Config options:
 
     * netbios_host_name_compatibility (bool: True)
