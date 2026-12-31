@@ -29,7 +29,9 @@ Only on some versions:
 
 - A real SSH logon as Administrator with a key from the Cloud-Init tab: Server 2025 with its own OpenSSH
   server, and Windows 11 26H2 with OpenSSH 10.4 from its MSI
-- Power cuts during a change of the address: Server 2019, 2022 and 2025
+- Power cuts during a change of the address, with IPv4 and one adapter: 14 cuts each on Server 2019, 2022
+  and 2025. In 25 of the 42 the change was not finished yet. The next boot always ended with the right
+  address
 - A shutdown in the first seconds of the service: Server 2022
 
 The other options and the kinds of user data were tested with earlier builds of this code, many of them only
@@ -38,6 +40,10 @@ on Server 2022.
 **Not tested:** other languages, a logon with Remote Desktop, other hypervisors, physical computers, and the
 other platforms of Cloudbase-Init, for example OpenStack, Amazon EC2 and Azure. The passwords were checked with
 the logon function of Windows.
+
+**Power cuts, not tested:** Windows 11, Server 2016, IPv6, two adapters, the short moment between the removal of
+the old address and the end of the change, a second cut or another new address before the next boot is
+finished, and a real disk that loses its write cache.
 
 ## Before you upgrade
 
@@ -193,7 +199,8 @@ Thanks to their authors.
 - On Windows 11, Sysprep disables the built-in Administrator. Without `enable_user_if_disabled` the
   password of this user is set, but the logon is refused. The option is off by default, because some
   people disable this account on purpose. The other way is `net user "Administrator" /active:yes` in
-  `SetupComplete.cmd`, but only if every clone gets a password, see the [README](README.md#install-on-proxmox-ve).
+  `SetupComplete.cmd`, but only if every clone gets a password, see the
+  [README](README.md#install-on-proxmox-ve).
 - If the user is disabled and there is an SSH key, but `enable_user_if_disabled` is off, the SSH key plugin
   writes an error with a traceback to the log at every boot. A disabled user has no profile for the key. The
   other plugins still run.
