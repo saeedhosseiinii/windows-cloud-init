@@ -6,7 +6,8 @@
 
 This folder comes from [cloudbase-init-installer](https://github.com/cloudbase/cloudbase-init-installer),
 commit `514d5ac` (Apache 2.0). It keeps the service name, the folders and the installer properties of
-the official MSI, and replaces an installed official version. The changes:
+the official MSI, and replaces an installed official version. The other direction does not work, see
+"Known limits" in [CHANGES.md](../CHANGES.md#known-limits). The changes:
 
 - An existing `cloudbase-init.conf` is kept. `OVERWRITE_CONFIG=1` writes a new one.
 - A service that runs as `LocalSystem` keeps this account.

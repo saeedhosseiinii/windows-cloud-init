@@ -8,6 +8,37 @@ the author of every change.
 The options, paths and defaults of Cloudbase-Init are kept, except for the section
 "Before you upgrade". Everything in "New options" is off by default.
 
+## What was tested
+
+The MSI of version 1.2.0 on virtual machines with the evaluation versions of Windows:
+
+| | Proxmox VE | Tested |
+| --- | --- | --- |
+| Server 2016, 2019 | 8.4 | everything in the list below |
+| Server 2022, 2025, Windows 11 26H2 | 9.3 | everything in the list below |
+| Server 2022, German | 8.4 | clean install, address change, clone, two adapters, `LocalSystem`, disabled user |
+| Windows 11 25H2 | 8.4 | only a clone made with Sysprep, with `enable_user_if_disabled` |
+
+- Clean install, upgrade from Cloudbase-Init 1.1.8, the same version again, a newer version, removal, and
+  the service as `LocalSystem`
+- First boot, change of the address, clone made with Sysprep
+- Two adapters with IPv4 and IPv6, all addresses changed at once
+- `enable_user_if_disabled` with a password, with only a key, with neither, and with a refused password
+
+Only on some versions:
+
+- A real SSH logon as Administrator with a key from the Cloud-Init tab: Server 2025 with its own OpenSSH
+  server, and Windows 11 26H2 with OpenSSH 10.4 from its MSI
+- Power cuts during a change of the address: Server 2019, 2022 and 2025
+- A shutdown in the first seconds of the service: Server 2022
+
+The other options and the kinds of user data were tested with earlier builds of this code, many of them only
+on Server 2022.
+
+**Not tested:** other languages, a logon with Remote Desktop, other hypervisors, physical computers, and the
+other platforms of Cloudbase-Init, for example OpenStack, Amazon EC2 and Azure. The passwords were checked with
+the logon function of Windows.
+
 ## Before you upgrade
 
 These changes have an effect without any new option:
@@ -34,7 +65,7 @@ These changes have an effect without any new option:
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `network_config_update` | `once` | `on_change` applies a changed IP address, gateway or DNS server on the next boot. If only the network changed, the password and the scripts are left alone, also on Proxmox VE, where every change gives a new instance id |
+| `network_config_update` | `once` | `on_change` applies a changed IP address, gateway or DNS server on the next boot. If only the network changed, the password and the scripts are left alone, also on Proxmox VE, where every change gives a new instance id. A new password, SSH key or host name is still a new instance, so the scripts are executed again |
 | `change_only_provided_settings` | `false` | Keeps the password, the user and WinRM as they are if the metadata does not provide them |
 | `enable_user_if_disabled` | `false` | `true` enables the user of the configuration if its account is disabled and the metadata has a password or public keys. The new password is set first, a random one if there are only keys. `false`: the state of the account is not changed. An enabled account stays enabled, a disabled one stays disabled. This program never disables an account because of this option |
 | `plugins_per_boot` | empty | Plugins that run at every boot |
@@ -138,9 +169,14 @@ Thanks to their authors.
 ## Known limits
 
 - The MSI of Cloudbase-Init 1.1.8 can not replace windows-cloud-init. It fails. After that the service
-  can not log on, and both configuration files are the ones of Cloudbase-Init. Uninstall
-  windows-cloud-init first. If it happened, uninstall windows-cloud-init and install it again.
-  Installing the same MSI over it is not enough.
+  can not log on, and both configuration files are the ones of Cloudbase-Init, so your own lines are
+  lost. Save `cloudbase-init.conf` and `cloudbase-init-unattend.conf` first, and uninstall
+  windows-cloud-init before you install Cloudbase-Init. Save them for the normal way back too, because
+  the MSI of Cloudbase-Init also writes both files new then.
+- If it happened, uninstall windows-cloud-init, install it again, and put your saved files back
+  before the restart. Without them the configuration of Cloudbase-Init is used, and a later change on
+  the drive can create the user `Admin` and execute the scripts again. Installing the same MSI over it
+  is not enough.
 - With `on_change`, NIC teams and VLANs are not updated, and a change from a static address to
   DHCP changes nothing.
 - With `on_change`, a new address that is already in use is refused. The old address stays, and
@@ -157,7 +193,16 @@ Thanks to their authors.
 - On Windows 11, Sysprep disables the built-in Administrator. Without `enable_user_if_disabled` the
   password of this user is set, but the logon is refused. The option is off by default, because some
   people disable this account on purpose. The other way is `net user "Administrator" /active:yes` in
-  `SetupComplete.cmd`.
+  `SetupComplete.cmd`, but only if every clone gets a password, see the [README](README.md#install-on-proxmox-ve).
+- If the user is disabled and there is an SSH key, but `enable_user_if_disabled` is off, the SSH key plugin
+  writes an error with a traceback to the log at every boot. A disabled user has no profile for the key. The
+  other plugins still run.
+- On Windows Server 2022 and 2025, Sysprep removes the password of Administrator, but the account stays
+  enabled. With `change_only_provided_settings` and no password on the Cloud-Init tab, it has an empty
+  password that must be changed at the first logon. Windows does this without this program too. So always
+  give a clone a password. Server 2016 and 2019 were not measured for this.
+- An SSH key that you remove or replace on the Cloud-Init tab stays valid for administrators. Remove it from
+  `%ProgramData%\ssh\administrators_authorized_keys` by hand.
 - The disk is only grown if the free space follows directly after the partition. The setup of
   Windows Server 2025 and Windows 11 can put a recovery partition behind drive C:, and then C: keeps
   its size.

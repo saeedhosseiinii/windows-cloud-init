@@ -6,8 +6,9 @@ host name and IP addresses of a Windows virtual machine, grows the disk and runs
 It is a fork of [Cloudbase-Init](https://github.com/cloudbase/cloudbase-init) and replaces it in
 place: the service, the folders, the options and the defaults have the same names.
 
-> The other platforms of Cloudbase-Init, for example OpenStack, are still in the code but were not
-> tested.
+> Tested on Proxmox VE 8.4 and 9.3 with Windows Server 2016, 2019, 2022 and 2025 and with
+> Windows 11. [CHANGES.md](CHANGES.md#what-was-tested) says what was tested and what was not. The other
+> platforms of Cloudbase-Init, for example OpenStack, are still in the code but were not tested.
 
 ## What is new
 
@@ -65,6 +66,9 @@ The full list, with the issue numbers and the 16 open pull requests that are inc
 
 To change the address later, change `ipconfig0` and restart the guest.
 
+**Only a pure network change leaves everything else alone.** With a new password, SSH key or host name on
+the Cloud-Init tab, the guest is a new instance: everything runs again on the next boot, your scripts too.
+
 On Windows 11, Sysprep disables the built-in Administrator. `enable_user_if_disabled = true` in the
 sample enables this user again, after the password of the Cloud-Init tab is set. If there is only an SSH
 key, the user gets a random password. Without both, it stays disabled. The default is `false`,
@@ -75,8 +79,14 @@ at the top of `C:\Windows\Setup\Scripts\SetupComplete.cmd`, before Sysprep:
 
     net user "Administrator" /active:yes
 
-This enables the account before the new password is set. If the Cloud-Init tab has no password, it stays
-enabled with the password of the image.
+**Use this line only if every clone gets a password on the Cloud-Init tab.** It enables the account in any
+case, also without a new password:
+
+- Windows 11 (26H2) then keeps the password of the image.
+- On Windows Server 2022 and 2025, Sysprep removes that password. Administrator is then enabled with an
+  empty password that must be changed at the first logon. Server 2016 and 2019 were not measured for this.
+
+The option is the safer way, because it does not enable the account without a password or an SSH key.
 
 The OS type of the virtual machine has to be a Windows type, otherwise Proxmox VE does not write
 the password to the drive. The password on the drive is in clear text.
@@ -86,7 +96,14 @@ the password to the drive. The password on the drive is in clear text.
 Read [Before you upgrade](CHANGES.md#before-you-upgrade) first. Scripts and passwords are not
 executed or set again by the upgrade itself.
 
-To go back, uninstall windows-cloud-init first. The MSI of Cloudbase-Init 1.1.8 can not replace it.
+To go back to Cloudbase-Init 1.1.8:
+
+1. Save your own `cloudbase-init.conf` and `cloudbase-init-unattend.conf`. The MSI of Cloudbase-Init
+   replaces both.
+2. Uninstall windows-cloud-init. The MSI of Cloudbase-Init can not replace it, see
+   [Known limits](CHANGES.md#known-limits).
+3. Install Cloudbase-Init and put your own lines back before you restart.
+
 Cloudbase-Init can execute the scripts and set the password once more after that.
 
 ## Documentation

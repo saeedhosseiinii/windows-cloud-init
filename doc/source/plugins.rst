@@ -85,7 +85,9 @@ provided. The clock service and the size of the volumes do not depend on the
 metadata, use `ntp_enable_service` and the list of plugins for them.
 
 Do not enable it for images with a well-known password: every instance would
-keep it.
+keep it. On Windows Server 2022 and 2025, Sysprep removes the password of the
+user `Administrator`. If no password is provided there, it stays empty and
+must be changed at the first logon.
 
 Configuring selected plugins
 ----------------------------
@@ -170,6 +172,10 @@ set. `enable_user_if_disabled` controls what happens with this user:
 Only the user of this plugin is enabled, never another one. The plugin runs on
 every new instance, so an account that was disabled by hand is enabled again if
 the instance gets a new password.
+
+If the option is *false*, the user is disabled and the metadata has public keys,
+the plugin for the public keys fails at every boot with an error in the log,
+because a disabled user has no profile. The other plugins still run.
 
 Config options:
 
@@ -317,7 +323,8 @@ If the user is a member of the local Administrators group, the keys are also
 added to *%ProgramData%\\ssh\\administrators_authorized_keys*, which is the file that
 the default configuration of the Windows OpenSSH server uses for all the
 administrators. The keys that are already in this file are kept, and any
-of them can be used to log on as any member of the group.
+of them can be used to log on as any member of the group. A key that is not in
+the metadata any more has to be removed from this file by hand.
 
 Config options:
 
