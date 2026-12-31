@@ -8,7 +8,7 @@ binary package for this Python version. Python and WiX are downloaded and
 their checksums are verified. Nothing is installed on the build machine.
 
 .EXAMPLE
-.\Build.ps1 -Version 1.2.0b1
+.\Build.ps1 -Version 1.2.0
 #>
 param(
     [Parameter(Mandatory = $true)]
@@ -69,11 +69,13 @@ Expand-Archive (Get-VerifiedFile $WixUrl $WixSha256) $wix
 $pythonExe = Join-Path $python "python.exe"
 $env:PYTHONNOUSERSITE = "1"
 $env:PIP_DISABLE_PIP_VERSION_CHECK = "1"
+$buildConstraints = Join-Path $PSScriptRoot "build-constraints.txt"
 Invoke-Tool $pythonExe @("-m", "pip", "install", "--no-warn-script-location",
-    "-c", (Join-Path $source "upper-constraints.txt"), "-r", (Join-Path $source "requirements.txt"))
+    "--build-constraint", $buildConstraints, "-c", (Join-Path $source "upper-constraints.txt"), "-r", (Join-Path $source "requirements.txt"))
 # Only for this step, because PyMI is built with pbr too and would get this version.
 $env:PBR_VERSION = $Version
-Invoke-Tool $pythonExe @("-m", "pip", "install", "--no-warn-script-location", "--no-deps", $source)
+Invoke-Tool $pythonExe @("-m", "pip", "install", "--no-warn-script-location",
+    "--build-constraint", $buildConstraints, "--no-deps", $source)
 $env:PBR_VERSION = $null
 Invoke-Tool $pythonExe @("-m", "pip", "check")
 
