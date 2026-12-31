@@ -2,7 +2,7 @@
 
 `Build.ps1` builds the MSI on a 64-bit Windows with the C++ build tools of Visual Studio:
 
-    .\installer\Build.ps1 -Version 1.2.0
+    .\installer\Build.ps1 -Version 1.3.0
 
 This folder comes from [cloudbase-init-installer](https://github.com/cloudbase/cloudbase-init-installer),
 commit `514d5ac` (Apache 2.0). It keeps the service name, the folders and the installer properties of

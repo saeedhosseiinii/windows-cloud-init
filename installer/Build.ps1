@@ -8,7 +8,7 @@ binary package for this Python version. Python and WiX are downloaded and
 their checksums are verified. Nothing is installed on the build machine.
 
 .EXAMPLE
-.\Build.ps1 -Version 1.2.0
+.\Build.ps1 -Version 1.3.0
 #>
 param(
     [Parameter(Mandatory = $true)]
