@@ -9,9 +9,6 @@ place: the service, the folders, the options and the defaults have the same name
 It has all metadata services of Cloudbase-Init: config drive, NoCloud, OpenStack, Amazon EC2, Azure,
 Google Cloud, VMware and more.
 
-> For Windows Server 2016, 2019, 2022 and 2025 and Windows 11, see
-> [What was tested](CHANGES.md#what-was-tested).
-
 ## What is new
 
 - **Change the IP address and restart. That is all.** A new address, gateway or DNS server on the
