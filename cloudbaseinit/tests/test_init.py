@@ -21,9 +21,11 @@ import unittest.mock as mock
 from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit import init
 from cloudbaseinit.plugins.common import base
+from cloudbaseinit.plugins.common import constants
 from cloudbaseinit.tests import testutils
 
 CONF = cloudbaseinit_conf.CONF
+SHARED_DATA = {}
 
 
 class TestInitManager(unittest.TestCase):
@@ -104,7 +106,7 @@ class TestInitManager(unittest.TestCase):
                                     service='fake service',
                                     plugin=mock_plugin,
                                     instance_id='fake id',
-                                    shared_data='shared data')
+                                    shared_data=SHARED_DATA)
         self.assertEqual(expected_logging, snatcher.output[:2])
 
     @mock.patch('cloudbaseinit.init.InitManager._get_plugin_status')
@@ -128,7 +130,7 @@ class TestInitManager(unittest.TestCase):
                                                    service='fake service',
                                                    plugin=self.plugin,
                                                    instance_id='fake id',
-                                                   shared_data='shared data')
+                                                   shared_data=SHARED_DATA)
         self.assertEqual(expected_log, snatcher.output[:2])
 
         mock_get_plugin_status.assert_called_once_with(self.osutils,
@@ -136,11 +138,31 @@ class TestInitManager(unittest.TestCase):
                                                        fake_name)
         if status is base.PLUGIN_EXECUTE_ON_NEXT_BOOT:
             self.plugin.execute.assert_called_once_with('fake service',
-                                                        'shared data')
+                                                        SHARED_DATA)
             mock_set_plugin_status.assert_called_once_with(self.osutils,
                                                            'fake id',
                                                            fake_name, status)
             self.assertTrue(response)
+
+    @testutils.ConfPatcher("plugins_per_boot", ["fake name.fake name"])
+    def test_exec_plugin_first_execution(self):
+        self.plugin.get_name.return_value = "fake name"
+        self.plugin.__class__.__module__ = "fake name"
+        self.plugin.__class__.__qualname__ = "fake name"
+        self.plugin.execute.return_value = (base.PLUGIN_EXECUTION_DONE, False)
+        for instance_id, status, expected in (
+                ("fake id", None, True),
+                ("fake id", base.PLUGIN_EXECUTE_ON_NEXT_BOOT, True),
+                ("fake id", base.PLUGIN_EXECUTION_DONE, False),
+                (None, None, False)):
+            self.osutils.get_config_value.return_value = status
+            shared_data = {}
+            with testutils.LogSnatcher('cloudbaseinit.init'):
+                self._init._exec_plugin(
+                    self.osutils, None, self.plugin, instance_id, shared_data)
+            self.assertEqual(
+                {constants.SHARED_DATA_FIRST_EXECUTION: expected},
+                shared_data)
 
     def test_exec_plugin_execution_done_but_per_boot(self):
         expected_logging = [
@@ -169,10 +191,10 @@ class TestInitManager(unittest.TestCase):
         with testutils.LogSnatcher('cloudbaseinit.init'):
             response = self._init._exec_plugin(
                 osutils=self.osutils, service='fake service', plugin=plugin,
-                instance_id='fake id', shared_data='shared data')
+                instance_id='fake id', shared_data=SHARED_DATA)
 
         self.assertEqual(expected_response, response)
-        plugin.update.assert_called_once_with('fake service', 'shared data')
+        plugin.update.assert_called_once_with('fake service', SHARED_DATA)
         plugin.execute.assert_not_called()
         mock_set_plugin_status.assert_not_called()
 

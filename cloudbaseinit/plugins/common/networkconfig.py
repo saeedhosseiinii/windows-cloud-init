@@ -34,6 +34,8 @@ CONF = cloudbaseinit_conf.CONF
 LOG = oslo_logging.getLogger(__name__)
 
 APPLIED_CONFIG_NAME = "NetworkConfig"
+# Added to the applied config if `network_apply_dhcp` was enabled
+DHCP_APPLIED = "dhcp_applied"
 
 # Mandatory network details are marked with True. And
 # if the key is a tuple, then at least one field must exist.
@@ -75,6 +77,21 @@ def _sort_adapters(network_adapters):
     return sorted(network_adapters, key=lambda arg: arg[0])
 
 
+def _is_dhcp_only(nic):
+    """Check for a NetworkDetails object that has no static address."""
+    return bool(getattr(nic, "dhcp", None) and
+                not (nic.address or nic.address6))
+
+
+def _is_dhcp(family_config):
+    return bool(family_config and family_config.get("dhcp"))
+
+
+def _get_nameservers(nameservers, ip_version):
+    return [nameserver for nameserver in nameservers
+            if netaddr.valid_ipv6(nameserver) == (ip_version == 6)]
+
+
 def _preprocess_nics(network_details, network_adapters):
     """Check NICs and fill missing data if possible."""
     # Initial checks.
@@ -106,7 +123,9 @@ def _preprocess_nics(network_details, network_adapters):
             if not final_status:
                 break
         address, netmask = nic.address, nic.netmask
-        if final_status:
+        if _is_dhcp_only(nic):
+            final_status = bool(nic.name or nic.mac)
+        elif final_status:
             # Additional check for info version.
             if not (address and netmask):
                 final_status = nic.address6 and nic.netmask6
@@ -129,18 +148,7 @@ def _preprocess_nics(network_details, network_adapters):
             idx = _name2idx(nic.name)
             if not mac and idx < total:
                 mac = network_adapters[idx][1]
-            nic = network_model.NetworkDetails(
-                nic.name,
-                mac,
-                address,
-                nic.address6,
-                netmask,
-                nic.netmask6,
-                nic.broadcast,
-                nic.gateway,
-                nic.gateway6,
-                nic.dnsnameservers
-            )
+            nic = nic._replace(mac=mac, address=address, netmask=netmask)
         refined_network_details.append(nic)
     return refined_network_details
 
@@ -362,6 +370,12 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         return plugin_base.PLUGIN_EXECUTION_DONE, reboot_required
 
     @staticmethod
+    def _without_dhcp(network_details):
+        """Leave out the interfaces that have no static address."""
+        return network_details and [
+            nic for nic in network_details if not _is_dhcp_only(nic)]
+
+    @staticmethod
     def _add_to_config(config, adapter, address, gateway, nameservers):
         """Add an address to a config, see `_get_config`"""
         ip_network = netaddr.IPNetwork(address)
@@ -382,13 +396,31 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             if nameserver not in adapter_config["dns"]:
                 adapter_config["dns"].append(nameserver)
 
+    @staticmethod
+    def _add_dhcp_to_config(config, adapter, ip_version, nameservers):
+        """Add DHCP to a config, see `_get_config`"""
+        adapter_config = config.setdefault(
+            adapter, {"ipv4": None, "ipv6": None, "dns": []})
+        family = "ipv%d" % ip_version
+        if adapter_config[family]:
+            LOG.warning("Ignoring DHCP for IPv%(ip_version)s on adapter "
+                        "\"%(name)s\", it has a static address too",
+                        {"ip_version": ip_version, "name": adapter})
+            return
+        adapter_config[family] = {
+            "addresses": [], "gateway": None, "dhcp": True}
+        for nameserver in nameservers:
+            if nameserver not in adapter_config["dns"]:
+                adapter_config["dns"].append(nameserver)
+
     def _get_config(self, service):
-        """Get the static configuration of every adapter in the metadata.
+        """Get the configuration of every adapter in the metadata.
 
         The keys are the MAC addresses, or the names of the adapters without
         a MAC address in the metadata. Return None if the metadata has links
         that can not be updated.
         """
+        include_dhcp = CONF.network_apply_dhcp
         config = {}
         details = service.get_network_details_v2()
         if details:
@@ -409,9 +441,17 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                     net.address_cidr,
                     self._get_default_gateway(net, version),
                     net.dns_nameservers or default_nameservers[version])
+            if include_dhcp:
+                for net in details.dynamic_networks:
+                    self._add_dhcp_to_config(
+                        config, adapters.get(net.link, net.link.lower()),
+                        net.ip_version, net.dns_nameservers or
+                        default_nameservers[net.ip_version])
             return config
 
         details = service.get_network_details()
+        if not include_dhcp:
+            details = self._without_dhcp(details)
         if not details:
             return config
 
@@ -427,6 +467,11 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                         config, nic.mac.lower(),
                         "%s/%s" % (address, prefix_len), gateway,
                         nic.dnsnameservers or [])
+            if nic.mac and nic.dhcp and include_dhcp:
+                for ip_version, nameservers in nic.dhcp.items():
+                    self._add_dhcp_to_config(
+                        config, nic.mac.lower(), ip_version,
+                        nameservers or nic.dnsnameservers or [])
         return config
 
     @staticmethod
@@ -450,10 +495,48 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
 
         An adapter that appears later is configured by the next update.
         """
-        self._save_applied_config(osutils, instance_id, {
+        config = {
             adapter: adapter_config
             for adapter, adapter_config in config.items()
-            if self._find_adapter_name(osutils, adapter)})
+            if self._find_adapter_name(osutils, adapter)}
+        if CONF.network_apply_dhcp:
+            config[DHCP_APPLIED] = True
+        self._save_applied_config(osutils, instance_id, config)
+
+    @staticmethod
+    def _adopt_dhcp(config, saved_config):
+        """Take the DHCP entries that were ignored until now as applied.
+
+        The user can have changed the adapter since then. An adapter that
+        still has an address of this program is not concerned, it is changed
+        to DHCP by the update.
+        """
+        for adapter, adapter_config in config.items():
+            applied = saved_config.setdefault(
+                adapter, {"ipv4": None, "ipv6": None, "dns": []})
+            families = [family for family in ("ipv4", "ipv6")
+                        if _is_dhcp(adapter_config[family]) and
+                        not applied[family]]
+            applied.update({
+                family: adapter_config[family] for family in families})
+            if families and all(adapter_config[family] == applied[family]
+                                for family in ("ipv4", "ipv6")
+                                if adapter_config[family]):
+                applied["dns"] = adapter_config["dns"]
+        saved_config[DHCP_APPLIED] = True
+
+    @staticmethod
+    def _is_set_by_hand(osutils, name, ip_version, configs):
+        """Check for addresses that Windows would drop with DHCP."""
+        if osutils.is_dhcp_enabled(name, ip_version):
+            return False
+        own_addresses = [
+            netaddr.IPNetwork(address).ip for config in configs
+            if config["ipv%d" % ip_version]
+            for address in config["ipv%d" % ip_version]["addresses"]]
+        return any(netaddr.IPNetwork(address).ip not in own_addresses
+                   for address in osutils.get_manual_addresses(
+                       name, ip_version))
 
     @staticmethod
     def _update_adapter(osutils, name, config, old_configs, dhcp_versions):
@@ -466,15 +549,29 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 # Without a new config, remove what an update left behind
                 new = config[family] or {"addresses": [], "gateway": None}
                 old = [value for value in old if value]
-                osutils.update_static_network_config(
-                    name, new["addresses"], new["gateway"],
-                    [address for value in old
-                     for address in value["addresses"]],
-                    [value["gateway"] for value in old if value["gateway"]],
-                    restore_dhcp=ip_version in dhcp_versions)
+                old_addresses = [address for value in old
+                                 for address in value["addresses"]]
+                old_gateways = [value["gateway"] for value in old
+                                if value["gateway"]]
+                if _is_dhcp(new):
+                    osutils.enable_dhcp(
+                        name, ip_version, old_addresses, old_gateways)
+                elif new["addresses"] or old_addresses:
+                    osutils.update_static_network_config(
+                        name, new["addresses"], new["gateway"],
+                        old_addresses, old_gateways,
+                        restore_dhcp=ip_version in dhcp_versions)
         if config["dns"] and any(old_config["dns"] != config["dns"]
                                  for old_config in old_configs):
             osutils.set_dns_nameservers(name, config["dns"])
+        for ip_version in (4, 6):
+            old_nameservers = [
+                nameserver for old_config in old_configs for nameserver in
+                _get_nameservers(old_config["dns"], ip_version)]
+            if (_is_dhcp(config["ipv%d" % ip_version]) and old_nameservers and
+                    not _get_nameservers(config["dns"], ip_version)):
+                osutils.reset_dns_nameservers(
+                    name, ip_version, old_nameservers)
 
     def is_update_enabled(self):
         return (CONF.network_config_update ==
@@ -498,6 +595,9 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             return False
 
         saved_config = json.loads(saved_config)
+        if CONF.network_apply_dhcp and not saved_config.get(DHCP_APPLIED):
+            self._adopt_dhcp(config, saved_config)
+            self._save_applied_config(osutils, instance_id, saved_config)
         failed_adapters = []
         for adapter, adapter_config in config.items():
             applied = saved_config.get(
@@ -506,9 +606,15 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             # on the adapter.
             pending = applied.pop("pending", [])
             dhcp_versions = applied.pop("dhcp", [])
-            # What is not in the metadata any more is left as it is
+            # What is not in the metadata any more is left as it is, but DHCP
+            # without DNS servers means the ones of the DHCP server
+            nameservers = adapter_config["dns"] or [
+                nameserver for nameserver in applied["dns"]
+                if not _is_dhcp(adapter_config[
+                    "ipv6" if netaddr.valid_ipv6(nameserver) else "ipv4"])]
             adapter_config = {key: value or applied[key]
                               for key, value in adapter_config.items()}
+            adapter_config["dns"] = nameservers
             if adapter_config == applied and not pending:
                 continue
             name = self._find_adapter_name(osutils, adapter)
@@ -516,9 +622,31 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 LOG.warning('Network adapter "%s" not found', adapter)
                 continue
 
-            if not pending:
+            set_by_hand = [
+                ip_version for ip_version in (4, 6)
+                if _is_dhcp(adapter_config["ipv%d" % ip_version]) and
+                self._is_set_by_hand(
+                    osutils, name, ip_version, [applied] + pending)]
+            if set_by_hand:
+                LOG.warning(
+                    'DHCP is not enabled for IP version %(ip_versions)s on '
+                    'network adapter "%(name)s", because Windows would remove '
+                    'the addresses that were added by hand. Remove them to '
+                    'use DHCP', {"ip_versions": set_by_hand, "name": name})
+                for ip_version in set_by_hand:
+                    family = "ipv%d" % ip_version
+                    adapter_config[family] = applied[family]
+                adapter_config["dns"] = applied["dns"]
+                if pending or adapter_config == applied:
+                    continue
+
+            # An interrupted change to DHCP can have enabled it already
+            if not pending or any(_is_dhcp(pending_config[family])
+                                  for pending_config in pending
+                                  for family in ("ipv4", "ipv6")):
                 dhcp_versions = [ip_version for ip_version in (4, 6)
-                                 if osutils.is_dhcp_enabled(name, ip_version)]
+                                 if ip_version in dhcp_versions or
+                                 osutils.is_dhcp_enabled(name, ip_version)]
             old_configs = [applied] + pending
             if adapter_config not in pending:
                 pending = pending + [adapter_config]
@@ -543,10 +671,52 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 ", ".join(failed_adapters))
         return False
 
+    def _apply_first_boot_options(self, osutils, config):
+        """Replace the static configuration of the image with DHCP."""
+        for adapter, adapter_config in config.items():
+            name = self._find_adapter_name(osutils, adapter)
+            if not name:
+                LOG.warning('Network adapter "%s" not found', adapter)
+                continue
+
+            has_dhcp = False
+            for ip_version in (4, 6):
+                family_config = adapter_config["ipv%d" % ip_version]
+                if _is_dhcp(family_config) and CONF.network_apply_dhcp:
+                    LOG.info('Enabling DHCP for IPv%(ip_version)s on network '
+                             'adapter "%(name)s"',
+                             {"ip_version": ip_version, "name": name})
+                    osutils.remove_manual_network_config(name, ip_version)
+                    osutils.enable_dhcp(name, ip_version)
+                    has_dhcp = True
+                else:
+                    continue
+                if not _get_nameservers(adapter_config["dns"], ip_version):
+                    osutils.reset_dns_nameservers(name, ip_version)
+            if has_dhcp and adapter_config["dns"]:
+                osutils.set_dns_nameservers(name, adapter_config["dns"])
+
     def execute(self, service, shared_data):
+        instance_id = shared_data.get(plugin_constant.SHARED_DATA_INSTANCE_ID)
+        if (CONF.network_apply_dhcp and self.is_update_enabled() and
+                instance_id and
+                osutils_factory.get_os_utils().get_config_value(
+                    APPLIED_CONFIG_NAME, instance_id)):
+            # Not the first boot of this machine: what the user changed since
+            # then has to stay
+            config = self._get_config(service)
+            if config is not None:
+                return (plugin_base.PLUGIN_EXECUTION_DONE,
+                        self.update(service, shared_data))
+
         result = self._execute(service)
+        if (CONF.network_apply_dhcp and shared_data.get(
+                plugin_constant.SHARED_DATA_FIRST_EXECUTION)):
+            config = self._get_config(service)
+            if config:
+                self._apply_first_boot_options(
+                    osutils_factory.get_os_utils(), config)
         if self.is_update_enabled():
-            instance_id = shared_data[plugin_constant.SHARED_DATA_INSTANCE_ID]
             try:
                 config = self._get_config(service)
                 if instance_id and config is not None:
@@ -562,7 +732,7 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         if network_details:
             return self._process_network_details_v2(network_details)
 
-        network_details = service.get_network_details()
+        network_details = self._without_dhcp(service.get_network_details())
         if network_details:
             return self._process_network_details(network_details)
 

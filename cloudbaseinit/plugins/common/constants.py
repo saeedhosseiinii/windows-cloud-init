@@ -17,3 +17,5 @@
 SHARED_DATA_USERNAME = "admin_user"
 SHARED_DATA_PASSWORD = "admin_password"
 SHARED_DATA_INSTANCE_ID = "instance_id"
+# False if the plugin was already executed for this instance
+SHARED_DATA_FIRST_EXECUTION = "first_execution"

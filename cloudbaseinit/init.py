@@ -90,6 +90,9 @@ class InitManager(object):
                       plugin_name)
         else:
             LOG.info('Executing plugin \'%s\'', plugin_name)
+            shared_data[plugins_constant.SHARED_DATA_FIRST_EXECUTION] = (
+                instance_id is not None and
+                status != plugins_base.PLUGIN_EXECUTION_DONE)
             try:
                 (status, reboot_required) = plugin.execute(service,
                                                            shared_data)

@@ -56,6 +56,9 @@ AF_INET = 2
 AF_INET6 = 23
 ADDRESS_STATE_TENTATIVE = 1
 ADDRESS_STATE_DUPLICATE = 2
+PREFIX_ORIGIN_MANUAL = 1
+ROUTER_DISCOVERY_DISABLED = 0
+ROUTER_DISCOVERY_ENABLED = 1
 DUPLICATE_ADDRESS_DETECTION_SECONDS = 10
 UNICAST = 1
 MANUAL = 1
@@ -1380,6 +1383,146 @@ class WindowsUtils(base.BaseOSUtils):
 
     def set_dns_nameservers(self, name, dnsnameservers):
         self._set_interface_dns(name, dnsnameservers)
+
+    def _check_dhcp_support(self):
+        if not self.check_os_version(6, 2):
+            raise exception.CloudbaseInitException(
+                'Changing a network adapter to DHCP requires Windows 8 / '
+                'Windows Server 2012 or above')
+
+    @staticmethod
+    def _get_manual_addresses(conn, name, family):
+        return [address for address in conn.MSFT_NetIPAddress(
+                AddressFamily=family, InterfaceAlias=name)
+                if address.PrefixOrigin == PREFIX_ORIGIN_MANUAL]
+
+    def get_manual_addresses(self, name, ip_version):
+        """Get the static addresses, in CIDR format.
+
+        The addresses of DHCP and of routers are not included, and the
+        link-local ones only if they were set by hand.
+        """
+        conn = wmi.WMI(moniker='//./root/standardcimv2')
+        return [
+            "%s/%s" % (address.IPAddress.split("%")[0], address.PrefixLength)
+            for address in self._get_manual_addresses(
+                conn, name, AF_INET6 if ip_version == 6 else AF_INET)]
+
+    def remove_manual_network_config(self, name, ip_version):
+        """Remove the static addresses and default gateways of an IP version.
+
+        An IPv6 link-local gateway stays, because it can not be told from
+        one that a router announced.
+        """
+        self._check_dhcp_support()
+        family = AF_INET6 if ip_version == 6 else AF_INET
+        conn = wmi.WMI(moniker='//./root/standardcimv2')
+
+        # With DHCP, the default gateway is the one of the DHCP server
+        if ip_version == 6 or not self.is_dhcp_enabled(name, ip_version):
+            gateways = {
+                netaddr.IPAddress(route.NextHop.split("%")[0])
+                for route in conn.MSFT_NetRoute(
+                    AddressFamily=family, InterfaceAlias=name,
+                    DestinationPrefix=(
+                        u"::/0" if ip_version == 6 else u"0.0.0.0/0"))}
+            for gateway in gateways:
+                if not (gateway.version == 6 and gateway.is_link_local()):
+                    self._remove_gateway(conn, name, family, str(gateway))
+        for address in self._get_manual_addresses(conn, name, family):
+            LOG.debug("Removing IP address \"%(ip)s\" from adapter "
+                      "\"%(name)s\"",
+                      {"ip": address.IPAddress, "name": name})
+            address.Delete_()
+
+    @staticmethod
+    def _enable_router_discovery(name):
+        conn = wmi.WMI(moniker='//./root/standardcimv2')
+        for net_interface in conn.MSFT_NetIPInterface(
+                InterfaceAlias=name, AddressFamily=AF_INET6):
+            if net_interface.RouterDiscovery == ROUTER_DISCOVERY_DISABLED:
+                LOG.info("Enabling IPv6 router discovery on adapter \"%s\"",
+                         name)
+                net_interface.RouterDiscovery = ROUTER_DISCOVERY_ENABLED
+                net_interface.put()
+
+    def enable_dhcp(self, name, ip_version, old_addresses=(),
+                    old_gateways=()):
+        """Enable DHCP, for IPv6 also the addresses of the routers.
+
+        Nothing is removed if DHCP is already enabled: Windows does not keep
+        static addresses then, and the DHCP server can give the same address
+        and the same gateway again.
+
+        :param old_addresses: The addresses that were set before.
+        :param old_gateways: The gateways that were set before.
+        """
+        self._check_dhcp_support()
+        if ip_version == 6:
+            self._enable_router_discovery(name)
+        if self.is_dhcp_enabled(name, ip_version):
+            return
+
+        family = AF_INET6 if ip_version == 6 else AF_INET
+        conn = wmi.WMI(moniker='//./root/standardcimv2')
+        old_gateways = [
+            gateway for gateway in old_gateways
+            if self._has_default_gateway(conn, name, family, gateway)]
+        removed_networks = []
+        try:
+            # Windows keeps a static gateway when DHCP is enabled
+            for gateway in old_gateways:
+                self._remove_gateway(conn, name, family, gateway)
+            for old_address in old_addresses:
+                old_ip = netaddr.IPNetwork(old_address).ip
+                for address in self._get_addresses(
+                        conn, name, family, old_ip):
+                    ip_network = netaddr.IPNetwork(
+                        "%s/%s" % (old_ip, address.PrefixLength))
+                    LOG.info("Removing IP address \"%(ip)s\" from adapter "
+                             "\"%(name)s\", it uses DHCP now",
+                             {"ip": ip_network, "name": name})
+                    address.Delete_()
+                    removed_networks.append(ip_network)
+            self._fix_network_adapter_dhcp(name, True, family)
+        except Exception:
+            self._restore_static_network_config(
+                conn, name, family, [], removed_networks, None, False)
+            for gateway in old_gateways:
+                self._add_default_gateway(
+                    conn, name, family, gateway,
+                    [netaddr.IPNetwork(address) for address in old_addresses])
+            raise
+
+    def reset_dns_nameservers(self, name, ip_version, old_nameservers=None):
+        """Use the DNS servers of DHCP and of the routers again.
+
+        :param old_nameservers: The DNS servers that were set before. If the
+                                adapter has other ones, they are kept.
+        """
+        if old_nameservers is not None:
+            conn = wmi.WMI(moniker='//./root/standardcimv2')
+            current = [
+                nameserver for dns_client in conn.MSFT_DnsClientServerAddress(
+                    InterfaceAlias=name,
+                    AddressFamily=AF_INET6 if ip_version == 6 else AF_INET)
+                for nameserver in dns_client.ServerAddresses or []]
+            if not {netaddr.IPAddress(value) for value in current} <= {
+                    netaddr.IPAddress(value) for value in old_nameservers}:
+                LOG.warning("Keeping the DNS servers %(dns)s of adapter "
+                            "\"%(name)s\", they were not set by this program",
+                            {"dns": current, "name": name})
+                return
+
+        (_, _, ret_val) = self.execute_system32_process(
+            ["netsh.exe", "interface", "ipv%d" % ip_version, "set",
+             "dnsservers", "name=%s" % name, "source=dhcp"], shell=False)
+        if ret_val:
+            # The adapter works without it
+            LOG.warning("Cannot reset the IPv%(ip_version)s DNS servers of "
+                        "adapter \"%(name)s\", netsh exit code: %(code)s",
+                        {"ip_version": ip_version, "name": name,
+                         "code": ret_val})
 
     def _get_network_team_manager(self):
         if self._network_team_manager:

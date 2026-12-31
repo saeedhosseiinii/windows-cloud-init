@@ -137,6 +137,19 @@ class BaseOSUtils(object):
     def set_dns_nameservers(self, name, dnsnameservers):
         raise NotImplementedError()
 
+    def get_manual_addresses(self, name, ip_version):
+        raise NotImplementedError()
+
+    def remove_manual_network_config(self, name, ip_version):
+        raise NotImplementedError()
+
+    def enable_dhcp(self, name, ip_version, old_addresses=(),
+                    old_gateways=()):
+        raise NotImplementedError()
+
+    def reset_dns_nameservers(self, name, ip_version, old_nameservers=None):
+        raise NotImplementedError()
+
     def create_network_team(self, team_name, mode, load_balancing_algorithm,
                             members, mac_address, primary_nic_name=None,
                             primary_nic_vlan_id=None, lacp_timer=None):

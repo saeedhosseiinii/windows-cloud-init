@@ -257,6 +257,18 @@ class GlobalOptions(conf_base.Options):
                      'the network configuration too, if nothing else changed '
                      'in the metadata. With `once` it is applied only once '
                      'for every instance id'),
+            cfg.BoolOpt(
+                'network_apply_dhcp', default=False,
+                help='Applies the DHCP and IPv6 autoconfiguration entries of '
+                     'the metadata, together with their DNS servers. On the '
+                     'first boot of an instance, the static addresses, the '
+                     'default gateway and the DNS servers of the image are '
+                     'removed for that IP version. With '
+                     '`network_config_update` set to `on_change`, a change '
+                     'from a static address to DHCP is applied on a later '
+                     'boot too. Without an answer of a DHCP server the '
+                     'adapter stays on DHCP. An IP version without an entry '
+                     'in the metadata is not changed'),
             cfg.StrOpt(
                 'network_adapter_order',
                 default=constant.NETWORK_ADAPTER_ORDER_NAME,

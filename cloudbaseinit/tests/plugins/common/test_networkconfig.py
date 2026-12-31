@@ -27,6 +27,7 @@ from cloudbaseinit.plugins.common import base as plugin_base
 from cloudbaseinit.plugins.common import constants
 from cloudbaseinit.plugins.common import networkconfig
 from cloudbaseinit.tests import testutils
+from cloudbaseinit.utils import debiface
 from cloudbaseinit.utils import serialization
 
 
@@ -885,6 +886,62 @@ class TestNetworkAdapterOrder(unittest.TestCase):
         self._osutils.update_static_network_config.assert_called_once_with(
             "Ethernet 2", ["10.0.0.3/24"], None, ["10.0.0.2/24"], [],
             restore_dhcp=False)
+
+    @testutils.ConfPatcher("network_adapter_order", "pci_location")
+    @testutils.ConfPatcher("network_apply_dhcp", True)
+    def test_dhcp_uses_the_same_order(self):
+        self._service.get_network_details.return_value = debiface.parse(
+            "iface eth0 inet static\n address 10.0.0.2\n"
+            " netmask 255.255.255.0\niface eth1 inet dhcp\n")
+        with testutils.LogSnatcher("cloudbaseinit.plugins.common."
+                                   "networkconfig"):
+            self._plugin.execute(self._service, {
+                constants.SHARED_DATA_FIRST_EXECUTION: True})
+        self._osutils.enable_dhcp.assert_called_once_with("Ethernet", 4)
+
+    def _execute_v2(self, links, dynamic_networks, networks=()):
+        self._service.get_network_details_v2.return_value = (
+            network_model.NetworkDetailsV2(
+                links=[network_model.Link(
+                    id=name, name=name, type=link_type, enabled=True,
+                    mac_address=mac, mtu=None, bond=mock.Mock(),
+                    vlan_link=None, vlan_id=None)
+                    for name, link_type, mac in links],
+                networks=networks, services=[],
+                dynamic_networks=dynamic_networks))
+        self._osutils.set_static_network_config.return_value = False
+        with testutils.LogSnatcher("cloudbaseinit.plugins.common."
+                                   "networkconfig") as snatcher:
+            self._plugin.execute(self._service, {
+                constants.SHARED_DATA_FIRST_EXECUTION: True})
+        return snatcher.output
+
+    @testutils.ConfPatcher("network_apply_dhcp", True)
+    def test_dhcp_and_static_address(self):
+        output = self._execute_v2(
+            [("Ethernet", network_model.LINK_TYPE_PHYSICAL, self.NET1[1])],
+            [network_model.DynamicNetwork("Ethernet", 4, ["192.0.2.53"])],
+            [network_model.Network("Ethernet", "10.0.0.2/24", [], [])])
+        self._osutils.enable_dhcp.assert_not_called()
+        self._osutils.set_dns_nameservers.assert_not_called()
+        self._osutils.remove_manual_network_config.assert_not_called()
+        self.assertTrue(any("Ignoring DHCP" in line for line in output))
+
+    @testutils.ConfPatcher("network_apply_dhcp", True)
+    def test_dhcp_with_team(self):
+        self._execute_v2(
+            [("Ethernet", network_model.LINK_TYPE_PHYSICAL, self.NET1[1]),
+             ("bond0", network_model.LINK_TYPE_BOND, None)],
+            [network_model.DynamicNetwork("Ethernet", 4, [])])
+        self._osutils.enable_dhcp.assert_not_called()
+        self._osutils.remove_manual_network_config.assert_not_called()
+
+    @testutils.ConfPatcher("network_apply_dhcp", True)
+    def test_dhcp_adapter_not_found(self):
+        output = self._execute_v2(
+            [], [network_model.DynamicNetwork("eth9", 4, [])])
+        self._osutils.enable_dhcp.assert_not_called()
+        self.assertIn('Network adapter "eth9" not found', output)
 
 
 class TestNetworkConfigPluginUpdate(unittest.TestCase):

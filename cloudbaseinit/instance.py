@@ -22,6 +22,7 @@ from oslo_log import log as oslo_logging
 from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit import constant
 from cloudbaseinit.metadata.services import base as services_base
+from cloudbaseinit.plugins.common import networkconfig
 
 CONF = cloudbaseinit_conf.CONF
 LOG = oslo_logging.getLogger(__name__)
@@ -101,7 +102,20 @@ def get_instance_id(osutils, service):
     elif saved_instance:
         # The id is not always new, a metadata change can also be reverted
         LOG.info("New instance: %s", metadata_id)
+        network_config = None
+        if (CONF.network_apply_dhcp and
+                saved_instance.get("machine_uuid") == machine_uuid):
+            # A static address is only replaced without a check on the first
+            # boot of a machine. Later, only what this program configured
+            # can be changed
+            network_config = osutils.get_config_value(
+                networkconfig.APPLIED_CONFIG_NAME,
+                saved_instance["instance_id"])
         osutils.delete_config_section(metadata_id)
+        if network_config:
+            osutils.set_config_value(
+                networkconfig.APPLIED_CONFIG_NAME, network_config,
+                metadata_id)
 
     osutils.set_config_value(INSTANCE_CONFIG_NAME, json.dumps({
         "metadata_id": metadata_id, "instance_id": instance_id,

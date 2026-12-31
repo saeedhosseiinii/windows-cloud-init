@@ -145,6 +145,24 @@ class TestInstance(unittest.TestCase):
         self.assertEqual(self.ALL, self._boot("id2", user_data="b"))
         self.assertEqual(self.NETWORK_ONLY, self._boot("id3", user_data="b"))
 
+    def test_network_state_of_new_instance(self):
+        for option, machine_uuid, expected in (
+                (None, "UUID1", None),
+                ("network_apply_dhcp", "UUID1", "fake state"),
+                ("network_apply_dhcp", "UUID2", None)):
+            with self.subTest(option=option, machine_uuid=machine_uuid):
+                self._osutils.config = {}
+                self._osutils.machine_uuid = "UUID1"
+                self._get_id("id1", password="a")
+                self._osutils.set_config_value(
+                    "NetworkConfig", "fake state", "id1")
+                self._osutils.machine_uuid = machine_uuid
+                with testutils.ConfPatcher(option or "network_apply_dhcp",
+                                           bool(option)):
+                    self._get_id("id2", password="b")
+                self.assertEqual(expected, self._osutils.get_config_value(
+                    "NetworkConfig", "id2"))
+
     def test_other_machine(self):
         self.assertEqual(self.ALL, self._boot("id1"))
         self._osutils.machine_uuid = "UUID2"
