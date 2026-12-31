@@ -1,13 +1,14 @@
 # windows-cloud-init
 
-**cloud-init for Windows guests on Proxmox VE, KVM and OpenStack.** It sets the password, SSH keys,
+**cloud-init for Windows guests on Proxmox VE.** It sets the password, SSH keys,
 host name and IP addresses of a Windows virtual machine, grows the disk and runs your scripts.
 
 It is a fork of [Cloudbase-Init](https://github.com/cloudbase/cloudbase-init) and replaces it in
 place: the service, the folders, the options and the defaults have the same names.
 
-> **Beta.** Tested on Windows Server 2016, 2019, 2022, 2025 and Windows 11 on Proxmox VE 8.4.
-> What was tested on which version is in [CHANGES.md](CHANGES.md).
+> **Beta.** Tested on Proxmox VE 8.4: the installer on Windows Server 2016 and 2022, the Python
+> package also on Server 2019, 2025 and Windows 11. More is in [CHANGES.md](CHANGES.md). The other
+> platforms of Cloudbase-Init, for example OpenStack, are still in the code but were not tested.
 
 ## What is new
 
@@ -18,10 +19,12 @@ place: the service, the folders, the options and the defaults have the same name
   another order than Proxmox VE. The order of the virtual hardware is used now.
 - **Nothing is changed that you did not fill in.** No password on the Cloud-Init tab means that the
   password stays as it is, instead of a random one.
+- **Fewer restarts after Sysprep.** A clone on Proxmox VE is ready after one restart. Before, it was
+  three on Windows Server 2022 and two on Server 2016. Other versions were not measured.
 - **SSH keys work for administrators.**
 - **Run everything again** with `cloudbase-init --reset`, for example before you make a template.
 
-The first three are options. They are off by default and on in the
+The first four need options that are off by default and on in the
 [Proxmox VE sample](etc/cloudbase-init/cloudbase-init-proxmox.conf.sample).
 
 ## What is fixed
@@ -31,8 +34,8 @@ The first three are options. They are off by default and on in the
 | IP address changed in Proxmox VE | all scripts run again, the password is set again | only the network changes |
 | SSH key for a user in the Administrators group | logon refused | works |
 | Passwords of cloud-config users | up to 20 characters | up to 127 characters |
-| IPv4 and IPv6 on one adapter | the IPv4 address could be lost | both stay |
-| IPv6 gateway `fe80::1` | error 87 | works |
+| IPv4 and IPv6 on one adapter | only the IPv6 address is set | both are set |
+| IPv6 gateway `fe80::1` | the network setup fails | works |
 | Script without a file name in multi-part user data | never executed | executed |
 | Certificates of HTTPS metadata services | not checked | checked |
 | Copies of the metadata, with the password | stayed in `%TEMP%` | removed |
@@ -46,9 +49,15 @@ The full list, with the issue numbers and the 16 open pull requests that are inc
    Cloudbase-Init is replaced, and its configuration is kept.
 2. Add the lines of the
    [Proxmox VE sample](etc/cloudbase-init/cloudbase-init-proxmox.conf.sample) to
-   `C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf`.
-3. Run Sysprep with the `Unattend.xml` of the same folder, shut down, and convert the virtual
-   machine to a template.
+   `C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf`, and the three
+   that its header names also to `cloudbase-init-unattend.conf` in the same folder.
+3. Run Sysprep with the `Unattend.xml` of the same folder, as an administrator in `cmd`. Then convert
+   the virtual machine to a template:
+
+       cd /d "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf"
+       ..\bin\SetSetupComplete.cmd
+       C:\Windows\System32\Sysprep\sysprep.exe /generalize /oobe /shutdown /unattend:Unattend.xml
+
 4. Add a Cloud-Init drive to a clone and fill in the Cloud-Init tab:
 
        qm set 101 --ide2 local-lvm:cloudinit
@@ -64,6 +73,9 @@ the password to the drive. The password on the drive is in clear text.
 
 Read [Before you upgrade](CHANGES.md#before-you-upgrade) first. Scripts and passwords are not
 executed or set again by the upgrade itself.
+
+To go back, uninstall windows-cloud-init first. The MSI of Cloudbase-Init 1.1.8 can not replace it.
+Cloudbase-Init can execute the scripts and set the password once more after that.
 
 ## Documentation
 

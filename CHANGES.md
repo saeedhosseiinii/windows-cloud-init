@@ -8,10 +8,11 @@ the author of every change.
 The options, paths and defaults of Cloudbase-Init are kept, except for the section
 "Before you upgrade". Everything in "New options" is off by default.
 
-**State:** beta. The Python package was tested in virtual machines on Proxmox VE 8.4, inside an
-installation of the official version 1.1.8. The full test list ran on Windows Server 2022. The
-network update, the first boot and a power cut during the update were also tested on Server 2019
-and 2025. Not tested yet: the installer of this version, and a Windows in another language.
+**State:** beta, tested in virtual machines on Proxmox VE 8.4. The MSI was tested on Windows
+Server 2016 and 2022. The full test list of the Python package ran on Server 2022, inside an
+installation of the official version 1.1.8. The network update, the first boot and a power cut
+during the update were also tested on Server 2016, 2019, 2025 and Windows 11. Not tested: a Windows
+in another language, and the other platforms of Cloudbase-Init.
 
 ## Before you upgrade
 
@@ -44,6 +45,7 @@ These changes have an effect without any new option:
 | `plugins_per_boot` | empty | Plugins that run at every boot |
 | `retry_interrupted_scripts` | `false` | Runs the scripts once more if a shutdown interrupted them |
 | `network_adapter_order` | `name` | `pci_location` matches `eth0`, `eth1` in metadata without MAC addresses by the place of the virtual hardware, not by the names in Windows. For the config drive of Proxmox VE |
+| `host_name_from_user_data` | `false` | Takes the host name from `hostname` in the cloud-config user data if the metadata has none. With this option in `cloudbase-init-unattend.conf`, a clone made with Sysprep gets its name without a restart of its own (Server 2016 and 2022). For the config drive of Proxmox VE |
 | `powershell_path` | empty | Another PowerShell, for example PowerShell 7 |
 
 The command `cloudbase-init --reset` removes the saved state, so everything runs again.
@@ -57,7 +59,7 @@ The numbers are issues of the upstream project.
 
 Network:
 
-- An adapter with IPv4 and IPv6 lost its IPv4 address
+- An adapter with IPv4 and IPv6 got only its IPv6 address (config drive of Proxmox VE)
 - Dual stack with two gateways (#179, the DNS part is not confirmed)
 - Several addresses on one adapter: only the last one stayed
 - An address set on the wrong one of two adapters (config drive of Proxmox VE, with
@@ -69,7 +71,8 @@ Network:
 - A network configuration without a MAC address (#154, needs the exact name of the adapter)
 - Crashes with an adapter that has only IPv6, or DHCP without an IPv4 address
 - An adapter that is not ready when DHCP is enabled is tried again
-- An IPv6 link-local gateway, for example `fe80::1`, failed with error 87
+- An IPv6 link-local gateway, for example `fe80::1`, failed with "DefaultGateway is not on the
+  same network segment"
 
 Users and passwords:
 
@@ -90,6 +93,27 @@ Other:
 - HTTPS certificates of metadata services (#219)
 - Copies of the metadata, which can hold the password, stayed in `%TEMP%` (#221)
 - Quotes in the NTP server list (#222)
+
+## The installer
+
+- The MSI replaces an installed Cloudbase-Init. The service, the folders and the installer
+  properties have the same names. The entry in "Apps" is `windows-cloud-init`.
+- An existing `cloudbase-init.conf` is kept. `OVERWRITE_CONFIG=1` writes a new one.
+- A service that runs as `LocalSystem` keeps this account.
+- `Unattend.xml` does not ask Windows for a restart after the host name was set. Windows restarts
+  after this phase of the setup anyway. This saves one restart on Server 2022, and none on Server
+  2016. `host_name_from_user_data` saves another one on both. Restarts of a clone made with Sysprep
+  on Proxmox VE, from its first start until it is ready:
+
+  | | Server 2016 | Server 2022 |
+  | --- | --- | --- |
+  | `Unattend.xml` of Cloudbase-Init, without the option | 2 | 3 |
+  | `Unattend.xml` of this version, with the option | 1 | 1 |
+
+  Other versions of Windows were not measured.
+
+- The shared code of the custom actions is not written to `%WINDIR%\Temp` any more.
+- Python 3.15, without its HTML manual.
 
 ## Pull requests included
 
@@ -114,6 +138,9 @@ Thanks to their authors.
 
 ## Known limits
 
+- The MSI of Cloudbase-Init 1.1.8 can not replace windows-cloud-init. It fails, and after that the
+  service can not log on. Uninstall windows-cloud-init first. If it happened, uninstall
+  windows-cloud-init and install it again. Installing the same MSI over it is not enough.
 - With `on_change`, NIC teams and VLANs are not updated, and a change from a static address to
   DHCP changes nothing.
 - With `on_change`, a new address that is already in use is refused. The old address stays, and

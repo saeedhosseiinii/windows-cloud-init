@@ -11,6 +11,8 @@ the official MSI, and replaces an installed official version. The changes:
 - An existing `cloudbase-init.conf` is kept. `OVERWRITE_CONFIG=1` writes a new one.
 - A service that runs as `LocalSystem` keeps this account.
 - The shared code of the custom actions is not written to `%WINDIR%\Temp` any more.
+- `Unattend.xml` does not ask for a restart after the host name was set.
+- The HTML manual of Python is not in the MSI.
 - New name, pictures and upgrade code. The check for a new version on cloudbase.it is off.
 - One build script, without Visual Studio project files and without 32-bit files.
 
