@@ -36,6 +36,21 @@ enable_user_if_disabled = true
 # Cloud-Init tab still executes everything, like on a new instance.
 network_config_update = on_change
 
+# Apply "DHCP" and "SLAAC" of the Cloud-Init tab too. On the first boot the
+# static address of the image is removed for that IP version. With "on_change",
+# a change from a static address to DHCP works later too. If no DHCP server
+# answers, the guest has no address until one answers, or until you set a static
+# address on the tab and restart. "configdrive2" has the DNS servers of the tab
+# only next to a static address, "citype: nocloud" has them always.
+# New in version 1.3.0 and not tested on a real Windows yet.
+network_apply_dhcp = true
+
+# Remove the static address, gateway and DNS servers of the image if the tab has
+# only the other IP version, for example a guest with only IPv6. First boot
+# only. Enable it only if your image has such an address.
+# New in version 1.3.0 and not tested on a real Windows yet.
+# network_remove_missing_ip_version = true
+
 # "configdrive2" has no MAC addresses, only eth0 for net0, eth1 for net1 and so
 # on. Windows can give the names of its adapters in another order, so use the
 # place of the virtual hardware, which Proxmox VE keeps in the order of netN.
@@ -51,6 +66,15 @@ host_name_from_user_data = true
 # kept if there is none, and WinRM is not configured. Remove this line if the
 # image has a well-known password, otherwise every guest keeps it.
 change_only_provided_settings = true
+
+# Bring new disks online. By default Windows Server keeps some new disks offline,
+# for example on a shared bus. A disk that is already offline stays offline.
+# Not tested on a real Windows yet.
+san_policy = OnlineAll
+
+# Write the result of the last execution to a JSON file, for other programs.
+# "cloudbase-init.exe --config-file <this file> --status" prints it.
+# status_file = C:\Program Files\Cloudbase Solutions\Cloudbase-Init\log\status.json
 
 # Do not ask for a new password at the first logon. Without this line Windows
 # asks for it, because the password of the Cloud-Init tab is sent in clear text,
