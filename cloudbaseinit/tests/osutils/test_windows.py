@@ -302,6 +302,35 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     def test_set_user_password_fail(self):
         self._test_set_user_password(fail=True)
 
+    def _test_enable_user(self, flags, expected_flags, fail=False):
+        self._win32netcon_mock.UF_ACCOUNTDISABLE = 2
+        self._win32net_mock.NetUserGetInfo.return_value = {"flags": flags}
+        if fail:
+            self._win32net_mock.NetUserSetInfo.side_effect = [
+                self._win32net_mock.error(*([mock.Mock()] * 3))]
+            self.assertRaises(exception.CloudbaseInitException,
+                              self._winutils.enable_user, self._USERNAME)
+            return
+        self._winutils.enable_user(self._USERNAME)
+        self._win32net_mock.NetUserSetInfo.assert_called_once_with(
+            None, self._USERNAME, 1008, {"flags": expected_flags})
+
+    def test_enable_user(self):
+        self._test_enable_user(flags=0x10203, expected_flags=0x10201)
+
+    def test_enable_user_already_enabled(self):
+        self._test_enable_user(flags=0x10201, expected_flags=0x10201)
+
+    def test_enable_user_fail(self):
+        self._test_enable_user(flags=0x203, expected_flags=None, fail=True)
+
+    def test_is_user_disabled(self):
+        self._win32netcon_mock.UF_ACCOUNTDISABLE = 2
+        for flags, disabled in ((0x203, True), (0x201, False)):
+            self._win32net_mock.NetUserGetInfo.return_value = {"flags": flags}
+            self.assertIs(
+                disabled, self._winutils.is_user_disabled(self._USERNAME))
+
     @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
                 '._get_user_info')
     def _test_change_password_next_logon(self, mock_get_user_info,

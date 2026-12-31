@@ -8,12 +8,6 @@ the author of every change.
 The options, paths and defaults of Cloudbase-Init are kept, except for the section
 "Before you upgrade". Everything in "New options" is off by default.
 
-**State:** beta, tested in virtual machines on Proxmox VE 8.4. The MSI was tested on Windows
-Server 2016 and 2022. The full test list of the Python package ran on Server 2022, inside an
-installation of the official version 1.1.8. The network update, the first boot and a power cut
-during the update were also tested on Server 2016, 2019, 2025 and Windows 11. Not tested: a Windows
-in another language, and the other platforms of Cloudbase-Init.
-
 ## Before you upgrade
 
 These changes have an effect without any new option:
@@ -42,10 +36,11 @@ These changes have an effect without any new option:
 | --- | --- | --- |
 | `network_config_update` | `once` | `on_change` applies a changed IP address, gateway or DNS server on the next boot. If only the network changed, the password and the scripts are left alone, also on Proxmox VE, where every change gives a new instance id |
 | `change_only_provided_settings` | `false` | Keeps the password, the user and WinRM as they are if the metadata does not provide them |
+| `enable_user_if_disabled` | `false` | `true` enables the user of the configuration if its account is disabled and the metadata has a password or public keys. The new password is set first, a random one if there are only keys. `false`: the state of the account is not changed. An enabled account stays enabled, a disabled one stays disabled. This program never disables an account because of this option |
 | `plugins_per_boot` | empty | Plugins that run at every boot |
 | `retry_interrupted_scripts` | `false` | Runs the scripts once more if a shutdown interrupted them |
 | `network_adapter_order` | `name` | `pci_location` matches `eth0`, `eth1` in metadata without MAC addresses by the place of the virtual hardware, not by the names in Windows. For the config drive of Proxmox VE |
-| `host_name_from_user_data` | `false` | Takes the host name from `hostname` in the cloud-config user data if the metadata has none. With this option in `cloudbase-init-unattend.conf`, a clone made with Sysprep gets its name without a restart of its own (Server 2016 and 2022). For the config drive of Proxmox VE |
+| `host_name_from_user_data` | `false` | Takes the host name from `hostname` in the cloud-config user data if the metadata has none. With this option in `cloudbase-init-unattend.conf`, a clone made with Sysprep gets its name without a restart of its own (Windows Server). For the config drive of Proxmox VE |
 | `powershell_path` | empty | Another PowerShell, for example PowerShell 7 |
 
 The command `cloudbase-init --reset` removes the saved state, so everything runs again.
@@ -93,6 +88,8 @@ Other:
 - HTTPS certificates of metadata services (#219)
 - Copies of the metadata, which can hold the password, stayed in `%TEMP%` (#221)
 - Quotes in the NTP server list (#222)
+- Windows 11 kept a random name (`DESKTOP-...`) after Sysprep if the host name was only in the
+  metadata, not in the user data
 
 ## The installer
 
@@ -101,16 +98,18 @@ Other:
 - An existing `cloudbase-init.conf` is kept. `OVERWRITE_CONFIG=1` writes a new one.
 - A service that runs as `LocalSystem` keeps this account.
 - `Unattend.xml` does not ask Windows for a restart after the host name was set. Windows restarts
-  after this phase of the setup anyway. This saves one restart on Server 2022, and none on Server
-  2016. `host_name_from_user_data` saves another one on both. Restarts of a clone made with Sysprep
-  on Proxmox VE, from its first start until it is ready:
+  after this phase of the setup anyway. `host_name_from_user_data` saves another restart on Windows
+  Server. Restarts of a clone made with Sysprep on Proxmox VE, from its first start until it is ready:
 
-  | | Server 2016 | Server 2022 |
-  | --- | --- | --- |
-  | `Unattend.xml` of Cloudbase-Init, without the option | 2 | 3 |
-  | `Unattend.xml` of this version, with the option | 1 | 1 |
+  | | Server 2016 | Server 2019 | Server 2022 | Server 2025 | Windows 11 |
+  | --- | --- | --- | --- | --- | --- |
+  | `Unattend.xml` of Cloudbase-Init, without the option | 2 | 2 | 3 | 3 | 3 |
+  | `Unattend.xml` of this version, with the option | 1 | 1 | 1 | 1 | 2 |
 
-  Other versions of Windows were not measured.
+  Windows 11 needs the second one because the end of its setup gives the computer a random name
+  (`DESKTOP-...`) and makes it active. The right name needs a restart after that. A `ComputerName` in
+  `Unattend.xml` does not help: Windows applies it after the command of Cloudbase-Init, so the name is
+  wrong then too, also on Windows Server.
 
 - The shared code of the custom actions is not written to `%WINDIR%\Temp` any more.
 - Python 3.15, without its HTML manual.
@@ -138,9 +137,10 @@ Thanks to their authors.
 
 ## Known limits
 
-- The MSI of Cloudbase-Init 1.1.8 can not replace windows-cloud-init. It fails, and after that the
-  service can not log on. Uninstall windows-cloud-init first. If it happened, uninstall
-  windows-cloud-init and install it again. Installing the same MSI over it is not enough.
+- The MSI of Cloudbase-Init 1.1.8 can not replace windows-cloud-init. It fails. After that the service
+  can not log on, and both configuration files are the ones of Cloudbase-Init. Uninstall
+  windows-cloud-init first. If it happened, uninstall windows-cloud-init and install it again.
+  Installing the same MSI over it is not enough.
 - With `on_change`, NIC teams and VLANs are not updated, and a change from a static address to
   DHCP changes nothing.
 - With `on_change`, a new address that is already in use is refused. The old address stays, and
@@ -154,6 +154,13 @@ Thanks to their authors.
 - This option does not move addresses that are already on the wrong adapter, so set it before the
   first boot. To repair a virtual machine, remove the old address and gateway from the wrong adapter
   with `Remove-NetIPAddress` and `Remove-NetRoute`, and restart.
+- On Windows 11, Sysprep disables the built-in Administrator. Without `enable_user_if_disabled` the
+  password of this user is set, but the logon is refused. The option is off by default, because some
+  people disable this account on purpose. The other way is `net user "Administrator" /active:yes` in
+  `SetupComplete.cmd`.
+- The disk is only grown if the free space follows directly after the partition. The setup of
+  Windows Server 2025 and Windows 11 can put a recovery partition behind drive C:, and then C: keeps
+  its size.
 - A config drive with two `iface` blocks for one adapter and IP version: only the last address
   is set.
 - After `on_change` is enabled, the service has to run once before the network changes.

@@ -154,12 +154,30 @@ to 20 and can be customized using the `user_password_length` configuration optio
 If `rename_admin_user` is set to `True`, the user `Administrator` is renamed
 to the `username` config value or to the metadata service provided value.
 
+An existing user can be disabled. For example, Sysprep disables the user
+`Administrator` on Windows 11. Then nobody can log on, although the password is
+set. `enable_user_if_disabled` controls what happens with this user:
+
+* *false*: the state of the account is not changed. An enabled account stays
+  enabled, a disabled one stays disabled. This program never disables an account
+  because of this option.
+* *true*: a disabled account is enabled if the metadata provides a password or
+  public keys. The password is set first. If it is refused, the account stays
+  disabled. If there are only public keys, a random password is set, also with
+  `change_only_provided_settings`, because the old one could be empty or known to
+  others. Without a password and public keys the account stays disabled.
+
+Only the user of this plugin is enabled, never another one. The plugin runs on
+every new instance, so an account that was disabled by hand is enabled again if
+the instance gets a new password.
+
 Config options:
 
     * username (string: "Admin")
     * groups (list of strings: ["Administrators"])
     * user_password_length (int: 20)
     * rename_admin_user (bool: false)
+    * enable_user_if_disabled (bool: False)
 
 Notes:
 

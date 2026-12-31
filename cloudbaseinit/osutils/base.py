@@ -79,6 +79,12 @@ class BaseOSUtils(object):
     def set_user_password(self, username, password, password_expires=False):
         raise NotImplementedError()
 
+    def is_user_disabled(self, username):
+        raise NotImplementedError()
+
+    def enable_user(self, username):
+        raise NotImplementedError()
+
     def add_user_to_local_group(self, username, groupname):
         raise NotImplementedError()
 

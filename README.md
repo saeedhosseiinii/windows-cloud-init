@@ -6,9 +6,8 @@ host name and IP addresses of a Windows virtual machine, grows the disk and runs
 It is a fork of [Cloudbase-Init](https://github.com/cloudbase/cloudbase-init) and replaces it in
 place: the service, the folders, the options and the defaults have the same names.
 
-> **Beta.** Tested on Proxmox VE 8.4: the installer on Windows Server 2016 and 2022, the Python
-> package also on Server 2019, 2025 and Windows 11. More is in [CHANGES.md](CHANGES.md). The other
-> platforms of Cloudbase-Init, for example OpenStack, are still in the code but were not tested.
+> The other platforms of Cloudbase-Init, for example OpenStack, are still in the code but were not
+> tested.
 
 ## What is new
 
@@ -19,8 +18,8 @@ place: the service, the folders, the options and the defaults have the same name
   another order than Proxmox VE. The order of the virtual hardware is used now.
 - **Nothing is changed that you did not fill in.** No password on the Cloud-Init tab means that the
   password stays as it is, instead of a random one.
-- **Fewer restarts after Sysprep.** A clone on Proxmox VE is ready after one restart. Before, it was
-  three on Windows Server 2022 and two on Server 2016. Other versions were not measured.
+- **Fewer restarts after Sysprep.** A clone of Windows Server on Proxmox VE is ready after one restart
+  instead of two or three, a clone of Windows 11 after two instead of three.
 - **SSH keys work for administrators.**
 - **Run everything again** with `cloudbase-init --reset`, for example before you make a template.
 
@@ -65,6 +64,19 @@ The full list, with the issue numbers and the 16 open pull requests that are inc
        qm start 101
 
 To change the address later, change `ipconfig0` and restart the guest.
+
+On Windows 11, Sysprep disables the built-in Administrator. `enable_user_if_disabled = true` in the
+sample enables this user again, after the password of the Cloud-Init tab is set. If there is only an SSH
+key, the user gets a random password. Without both, it stays disabled. The default is `false`,
+because some people disable this account on purpose. `false` does not change the state of the account: an
+enabled account stays enabled, a disabled one stays disabled. This program never disables an account
+because of this option. If you do not want the option, run `SetSetupComplete.cmd` and then add this line
+at the top of `C:\Windows\Setup\Scripts\SetupComplete.cmd`, before Sysprep:
+
+    net user "Administrator" /active:yes
+
+This enables the account before the new password is set. If the Cloud-Init tab has no password, it stays
+enabled with the password of the image.
 
 The OS type of the virtual machine has to be a Windows type, otherwise Proxmox VE does not write
 the password to the drive. The password on the drive is in clear text.
