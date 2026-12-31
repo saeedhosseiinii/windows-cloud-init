@@ -73,7 +73,8 @@ class ExecutionStatus(object):
 
     @staticmethod
     @retry_decorator.retry_decorator(
-        max_retry_count=3, exceptions=PermissionError)
+        max_retry_count=30, inc_sleep_time=0.1, max_sleep_time=0.1,
+        exceptions=PermissionError)
     def _replace(source, target):
         # Windows refuses it while another program reads the file
         os.replace(source, target)

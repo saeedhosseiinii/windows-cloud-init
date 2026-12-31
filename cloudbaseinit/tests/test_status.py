@@ -99,7 +99,7 @@ class TestStatus(unittest.TestCase):
     @mock.patch("time.sleep")
     def test_file_is_read_by_another_program(self, mock_sleep):
         replace = os.replace
-        results = iter([None, None, PermissionError, None])
+        results = iter([None, None] + [PermissionError] * 10 + [None])
 
         def _replace(*args):
             result = next(results)
@@ -110,7 +110,9 @@ class TestStatus(unittest.TestCase):
         with mock.patch("os.replace", side_effect=_replace):
             self._configure_host(self._get_plugin())
         self.assertEqual("done", self._read()["status"])
-        mock_sleep.assert_called_once_with(1)
+        # Many short waits: a program that reads the file all the time must not
+        # keep the old status in it
+        self.assertEqual([mock.call(0.1)] * 10, mock_sleep.mock_calls)
 
     @mock.patch("time.sleep")
     def test_file_stays_locked(self, _):
