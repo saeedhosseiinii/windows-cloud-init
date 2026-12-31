@@ -253,7 +253,7 @@ Thanks to their authors.
   password of this user is set, but the logon is refused. The option is off by default, because some
   people disable this account on purpose. The other way is `net user "Administrator" /active:yes` in
   `SetupComplete.cmd`, but only if every clone gets a password, see the
-  [README](README.md#install-on-proxmox-ve).
+  [README](README.md#install).
 - If the user is disabled and there is an SSH key, but `enable_user_if_disabled` is off, the SSH key plugin
   writes an error with a traceback to the log at every boot. A disabled user has no profile for the key. The
   other plugins still run.
