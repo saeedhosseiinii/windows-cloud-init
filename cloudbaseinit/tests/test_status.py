@@ -74,10 +74,11 @@ class TestStatus(unittest.TestCase):
                 "cloudbaseinit.init",
                 osutils_factory=mock.DEFAULT, plugins_factory=mock.DEFAULT,
                 metadata_factory=mock.DEFAULT) as mocks:
-            mocks["osutils_factory"].get_os_utils.return_value = (
-                osutils or mock.Mock())
-            mocks["osutils_factory"].get_os_utils.return_value \
-                .get_config_value.return_value = None
+            osutils = osutils or mock.Mock()
+            osutils.get_config_value.return_value = None
+            # Only called if the tests run on Windows
+            osutils.reset_service_password.return_value = None
+            mocks["osutils_factory"].get_os_utils.return_value = osutils
             mocks["plugins_factory"].load_plugins.side_effect = (
                 lambda stage: [plugin]
                 if stage == base.PLUGIN_STAGE_MAIN else [])
