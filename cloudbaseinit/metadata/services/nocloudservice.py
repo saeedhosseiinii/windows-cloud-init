@@ -56,14 +56,27 @@ class NoCloudNetworkConfigV1Parser(object):
         NETWORK_SERVICE_NAMESERVER
     ]
 
-    DYNAMIC_SUBNET_TYPES = [
-        'dhcp',
-        'dhcp4',
-        'dhcp6',
-        'ipv6_dhcpv6-stateful',
-        'ipv6_dhcpv6-stateless',
-        'ipv6_slaac'
-    ]
+    # The IP version of every type without an address
+    DYNAMIC_SUBNET_TYPES = {
+        'dhcp': 4,
+        'dhcp4': 4,
+        'dhcp6': 6,
+        'ipv6_dhcpv6-stateful': 6,
+        'ipv6_dhcpv6-stateless': 6,
+        'ipv6_slaac': 6
+    }
+
+    def _parse_dynamic_subnets(self, subnets, link_name):
+        if not isinstance(subnets, list):
+            return ()
+        return tuple(
+            network_model.DynamicNetwork(
+                link=link_name,
+                ip_version=self.DYNAMIC_SUBNET_TYPES[subnet["type"]],
+                dns_nameservers=_get_list(subnet.get("dns_nameservers")))
+            for subnet in subnets
+            if isinstance(subnet, dict) and
+            subnet.get("type") in self.DYNAMIC_SUBNET_TYPES)
 
     def _parse_subnets(self, subnets, link_name):
         networks = []
@@ -154,7 +167,9 @@ class NoCloudNetworkConfigV1Parser(object):
         return network_model.NetworkDetailsV2(
             links=[link],
             networks=self._parse_subnets(item.get("subnets"), link.name),
-            services=[]
+            services=[],
+            dynamic_networks=self._parse_dynamic_subnets(
+                item.get("subnets"), link.name)
         )
 
     def _parse_bond_config_item(self, item):
@@ -265,6 +280,7 @@ class NoCloudNetworkConfigV1Parser(object):
         links = []
         networks = []
         services = []
+        dynamic_networks = ()
 
         if network_config and network_config.get('network'):
             network_config = network_config.get('network')
@@ -300,11 +316,13 @@ class NoCloudNetworkConfigV1Parser(object):
                 links += net_details.links
                 networks += net_details.networks
                 services += net_details.services
+                dynamic_networks += net_details.dynamic_networks
 
         return network_model.NetworkDetailsV2(
             links=links,
             networks=networks,
-            services=services
+            services=services,
+            dynamic_networks=dynamic_networks
         )
 
 
@@ -376,6 +394,16 @@ class NoCloudNetworkConfigV2Parser(object):
 
         return networks, services
 
+    @staticmethod
+    def _parse_dynamic_networks(item, link_name):
+        nameservers = (item.get("nameservers") or {}).get("addresses")
+        return tuple(
+            network_model.DynamicNetwork(
+                link=link_name, ip_version=ip_version,
+                dns_nameservers=_get_list(nameservers))
+            for ip_version in (4, 6)
+            if item.get("dhcp%d" % ip_version) is True)
+
     def _parse_ethernet_config_item(self, item):
         if not item.get('name'):
             LOG.warning("Ethernet does not have a name.")
@@ -400,6 +428,7 @@ class NoCloudNetworkConfigV2Parser(object):
             links=[link],
             networks=networks,
             services=services,
+            dynamic_networks=self._parse_dynamic_networks(item, link.name),
         )
 
     def _parse_bond_config_item(self, item):
@@ -501,6 +530,7 @@ class NoCloudNetworkConfigV2Parser(object):
         links = []
         networks = []
         services = []
+        dynamic_networks = ()
 
         if network_config and network_config.get('network'):
             network_config = network_config.get('network')
@@ -541,11 +571,13 @@ class NoCloudNetworkConfigV2Parser(object):
                     links += net_details.links
                     networks += net_details.networks
                     services += net_details.services
+                    dynamic_networks += net_details.dynamic_networks
 
         return network_model.NetworkDetailsV2(
             links=links,
             networks=networks,
-            services=services
+            services=services,
+            dynamic_networks=dynamic_networks
         )
 
 

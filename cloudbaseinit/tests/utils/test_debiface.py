@@ -47,6 +47,23 @@ iface eth1 inet6 static
         netmask 64
 """
 
+# As written by Proxmox VE for Windows guests
+# (PVE::QemuServer::Cloudinit::cloudbase_network_eni) for "ipconfig0:
+# ip=...,gw=...,ip6=auto" and "ipconfig1: ip=dhcp,ip6=dhcp". An interface with
+# only DHCP gets no nameservers.
+PROXMOX_WINDOWS_DHCP = """\
+auto eth0
+iface eth0 inet static
+        address 192.0.2.10
+        netmask 255.255.255.0
+        gateway 192.0.2.1
+        dns-nameservers 192.0.2.53 2001:db8::53
+iface eth0 inet6 auto
+auto eth1
+iface eth1 inet dhcp
+iface eth1 inet6 dhcp
+"""
+
 
 class TestInterfacesParser(unittest.TestCase):
 
@@ -153,6 +170,36 @@ class TestInterfacesParser(unittest.TestCase):
 
     def test_parse(self):
         self._test_parse_nics()
+
+    def test_parse_dhcp(self):
+        self.data = PROXMOX_WINDOWS_DHCP
+        nic0, nic1 = debiface.parse(self.data)
+        self.assertEqual(("eth0", "192.0.2.10", None, {6: []}),
+                         (nic0.name, nic0.address, nic0.address6, nic0.dhcp))
+        self.assertEqual(["192.0.2.53", "2001:db8::53"], nic0.dnsnameservers)
+        self.assertEqual(
+            network_model.NetworkDetails(
+                "eth1", None, None, None, None, None, None, None, None, None,
+                dhcp={4: [], 6: []}), nic1)
+
+    def test_parse_dhcp_with_static_ipv6(self):
+        nic = debiface.parse(PROXMOX_DUAL_STACK)[1]
+        self.assertEqual(("eth1", "2001:db8:11::10", {4: []}),
+                         (nic.name, nic.address, nic.dhcp))
+        self.assertEqual(["192.0.2.53", "2001:db8::53"], nic.dnsnameservers)
+
+    def test_parse_dhcp_fields(self):
+        nic, = debiface.parse(
+            "iface lo inet loopback\n  dns_nameservers 192.0.2.53\n"
+            "iface eth0 inet dhcp\n  hwaddress ether 52:54:00:00:00:0a\n"
+            "  dns-nameservers 192.0.2.54\niface eth0 inet6 auto\n")
+        self.assertEqual("52:54:00:00:00:0A", nic.mac)
+        self.assertEqual({4: ["192.0.2.54"], 6: []}, nic.dhcp)
+        self.assertEqual(["192.0.2.53"], nic.dnsnameservers)
+
+    def test_parse_other_methods(self):
+        self.assertEqual([], debiface.parse(
+            "iface eth0 inet manual\niface eth0 inet6 manual\n"))
 
     def test_parse_inet6_stanza_same_iface(self):
         nics = debiface.parse(PROXMOX_DUAL_STACK)

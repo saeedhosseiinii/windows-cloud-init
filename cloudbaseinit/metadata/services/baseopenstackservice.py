@@ -11,6 +11,8 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+#
+#    Modified by the windows-cloud-init contributors.
 
 
 import json
@@ -35,6 +37,15 @@ NETWORK_TYPE_IPV4 = "ipv4"
 NETWORK_TYPE_IPV4_DHCP = "ipv4_dhcp"
 NETWORK_TYPE_IPV6 = "ipv6"
 NETWORK_TYPE_IPV6_DHCP = "ipv6_dhcp"
+
+# The IP version of every type without an address
+DYNAMIC_NETWORK_TYPES = {
+    NETWORK_TYPE_IPV4_DHCP: 4,
+    NETWORK_TYPE_IPV6_DHCP: 6,
+    "ipv6_slaac": 6,
+    "ipv6_dhcpv6-stateful": 6,
+    "ipv6_dhcpv6-stateless": 6,
+}
 
 NETWORK_SERVICE_TYPE_DNS = "dns"
 
@@ -219,6 +230,17 @@ class BaseOpenStackService(base.BaseMetadataService):
         return networks
 
     @staticmethod
+    def _parse_network_data_dynamic_networks(networks_data):
+        return tuple(
+            network_model.DynamicNetwork(
+                link=network_data.get("link"),
+                ip_version=DYNAMIC_NETWORK_TYPES[network_data["type"]],
+                dns_nameservers=BaseOpenStackService._parse_dns_data(
+                    network_data.get("services", [])))
+            for network_data in networks_data
+            if network_data.get("type") in DYNAMIC_NETWORK_TYPES)
+
+    @staticmethod
     def _parse_network_data_services(services_data):
         services = []
         dns_nameservers = BaseOpenStackService._parse_dns_data(services_data)
@@ -243,11 +265,14 @@ class BaseOpenStackService(base.BaseMetadataService):
             network_data.get("networks", []))
         services = self._parse_network_data_services(
             network_data.get("services", []))
+        dynamic_networks = self._parse_network_data_dynamic_networks(
+            network_data.get("networks", []))
 
         return network_model.NetworkDetailsV2(
             links=links,
             networks=networks,
-            services=services
+            services=services,
+            dynamic_networks=dynamic_networks
         )
 
     def get_admin_username(self):

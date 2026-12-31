@@ -73,6 +73,11 @@ DETAIL_PREPROCESS = {
 }
 IFACE_STANZA = re.compile(r"iface\s+(?P<name>\S+)\s+(?P<family>inet6?)"
                           r"\s+(?P<method>\S+)")
+DHCP_STANZAS = {
+    ("inet", "dhcp"): 4,
+    ("inet6", "dhcp"): 6,
+    ("inet6", "auto"): 6,
+}
 
 
 def _get_iface_blocks(data):
@@ -108,11 +113,28 @@ def _get_iface_blocks(data):
         yield lines, lines6
 
 
+def _get_dhcp_version(line):
+    """Get the IP version of a DHCP or IPv6 autoconfiguration stanza."""
+    stanza = IFACE_STANZA.match(line)
+    return stanza and DHCP_STANZAS.get(stanza.group("family", "method"))
+
+
 def _get_field(line):
     for field, regex in FIELDS.items():
         match = regex.match(line)
         if match:
             yield field, match.group(field)
+
+
+def _add_dhcp(nics, dhcp_nics):
+    """Add the DHCP stanzas to the static ones of the same interface.
+
+    An interface that has only DHCP stanzas gets details without an address.
+    """
+    names = [nic.name for nic in nics]
+    return ([nic._replace(dhcp=dhcp_nics[nic.name].dhcp)
+             if nic.name in dhcp_nics else nic for nic in nics] +
+            [nic for name, nic in dhcp_nics.items() if name not in names])
 
 
 def _add_nic(iface, nics):
@@ -134,6 +156,7 @@ def parse(data):
     nics = []    # list of NetworkDetails objects
     lo_dnsns = None    # nameservers set on the loopback stanza
     dnsns6 = {}    # nameservers set on the v6 halves, by NIC name
+    dhcp_nics = {}    # interfaces with DHCP stanzas, by NIC name
     for lines_pair in _get_iface_blocks(data):
         iface = IFACE_TEMPLATE.copy()
         for lines, use_proxy in zip(lines_pair, (False, True)):
@@ -153,8 +176,22 @@ def parse(data):
             # they apply to every NIC without nameservers of its own.
             lo_dnsns = iface[DNSNS] or lo_dnsns
             continue
+        ip_versions = [_get_dhcp_version(lines[0]) if lines else None
+                       for lines in lines_pair]
+        if any(ip_versions):
+            name = IFACE_STANZA.match(lines_pair[0][0]).group("name")
+            nic = dhcp_nics.setdefault(name, network_model.NetworkDetails(
+                **dict(IFACE_TEMPLATE, name=name, mac=iface[MAC]), dhcp={}))
+            # The nameservers of a v6 half already belong to the static one
+            for ip_version, nameservers in zip(ip_versions,
+                                               (iface[DNSNS], None)):
+                if ip_version:
+                    nic.dhcp[ip_version] = nameservers or []
+            if ip_versions[0]:
+                continue
         _add_nic(iface, nics)
 
+    nics = _add_dhcp(nics, dhcp_nics)
     if lo_dnsns:
         nics = [nic if nic.dnsnameservers else
                 nic._replace(dnsnameservers=lo_dnsns) for nic in nics]

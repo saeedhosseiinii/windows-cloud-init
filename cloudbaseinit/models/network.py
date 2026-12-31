@@ -11,6 +11,8 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+#
+#    Modified by the windows-cloud-init contributors.
 
 import collections
 
@@ -72,7 +74,11 @@ NetworkDetails = collections.namedtuple(
         "gateway",
         "gateway6",
         "dnsnameservers",
-    ]
+        # The DNS servers of every IP version that uses DHCP or IPv6
+        # autoconfiguration, for example {4: ["192.0.2.53"]}
+        "dhcp",
+    ],
+    defaults=[None]
 )
 
 
@@ -81,8 +87,10 @@ NetworkDetailsV2 = collections.namedtuple(
     [
         "links",
         "networks",
-        "services"
-    ]
+        "services",
+        "dynamic_networks"
+    ],
+    defaults=[()]
 )
 
 
@@ -120,6 +128,17 @@ Network = collections.namedtuple(
         "address_cidr",
         "dns_nameservers",
         "routes",
+    ]
+)
+
+
+# DHCP or IPv6 autoconfiguration
+DynamicNetwork = collections.namedtuple(
+    "DynamicNetwork",
+    [
+        "link",
+        "ip_version",
+        "dns_nameservers",
     ]
 )
 

@@ -316,6 +316,35 @@ class TestNoCloudNetworkConfigV1Parser(unittest.TestCase):
         self.assertEqual([], result)
         self.assertEqual([], self.snatcher.output)
 
+    def test_parse_dynamic_networks(self):
+        # As written by Proxmox VE (PVE::QemuServer::Cloudinit)
+        result = self._parser.parse(serialization.parse_network_config("""
+            version: 1
+            config:
+                - type: physical
+                  name: eth0
+                  mac_address: '52:54:00:00:00:01'
+                  subnets:
+                  - type: dhcp4
+                  - type: ipv6_slaac
+                    dns_nameservers: 2001:db8::53
+                - type: physical
+                  name: eth1
+                  mac_address: '52:54:00:00:00:02'
+                  subnets:
+                  - type: static
+                    address: '192.0.2.10'
+                    netmask: '255.255.255.0'
+                  - type: dhcp6
+                - type: physical
+                  name: eth2
+            """))
+        self.assertEqual(
+            (nm.DynamicNetwork("eth0", 4, []),
+             nm.DynamicNetwork("eth0", 6, ["2001:db8::53"]),
+             nm.DynamicNetwork("eth1", 6, [])), result.dynamic_networks)
+        self.assertEqual(["eth1"], [net.link for net in result.networks])
+
     def test_parse_subnets_no_address(self):
         with self.snatcher:
             result = self._parser._parse_subnets(
@@ -382,6 +411,28 @@ class TestNoCloudNetworkConfigV2Parser(unittest.TestCase):
 
         self.assertEqual(True, expected_result[0] in self.snatcher.output[0])
         self.assertEqual(result, expected_result[1])
+
+    def test_parse_dynamic_networks(self):
+        result = self._parser.parse(serialization.parse_network_config("""
+            version: 2
+            ethernets:
+                net0:
+                    match:
+                        macaddress: "52:54:00:00:00:01"
+                    set-name: eth0
+                    dhcp4: true
+                    dhcp6: yes
+                    nameservers:
+                        addresses: ['192.0.2.53', '2001:db8::53']
+                net1:
+                    dhcp4: false
+                    addresses: ['192.0.2.10/24']
+            """))
+        nameservers = ["192.0.2.53", "2001:db8::53"]
+        self.assertEqual(
+            (nm.DynamicNetwork("eth0", 4, nameservers),
+             nm.DynamicNetwork("eth0", 6, nameservers)),
+            result.dynamic_networks)
 
     @ddt.data(
         (NOCLOUD_NETWORK_CONFIG_TEST_DATA_V2, True),

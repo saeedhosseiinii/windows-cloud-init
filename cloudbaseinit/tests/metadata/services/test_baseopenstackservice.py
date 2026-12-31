@@ -11,6 +11,8 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+#
+#    Modified by the windows-cloud-init contributors.
 
 
 import functools
@@ -511,6 +513,24 @@ class TestBaseOpenStackService(unittest.TestCase):
 
     def test_get_network_details_v2(self):
         self._test_get_network_details_v2()
+
+    @mock.patch(MODPATH + ".BaseOpenStackService._get_network_data")
+    def test_get_network_details_v2_dynamic(self, mock_get_network_data):
+        mock_get_network_data.return_value = {
+            "links": [], "networks": [
+                {"type": "ipv4_dhcp", "link": "tap0",
+                 "services": [{"type": "dns", "address": "192.0.2.53"}]},
+                {"type": "ipv6_slaac", "link": "tap0"},
+                {"type": "ipv6_dhcp", "link": "tap1"},
+                {"type": "ipv6_dhcpv6-stateful", "link": "tap2"},
+                {"type": "ipv6_dhcpv6-stateless", "link": "tap3"},
+                {"type": "other", "link": "tap4"}]}
+        details = self._service.get_network_details_v2()
+        self.assertEqual([], details.networks)
+        self.assertEqual(
+            [("tap0", 4, ["192.0.2.53"]), ("tap0", 6, []), ("tap1", 6, []),
+             ("tap2", 6, []), ("tap3", 6, [])],
+            [tuple(net) for net in details.dynamic_networks])
 
     def test_get_network_details_v2_invalid_bond_type(self):
         self._test_get_network_details_v2(invalid_bond_type=True)
