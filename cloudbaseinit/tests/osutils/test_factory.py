@@ -23,8 +23,8 @@ class OSUtilsFactory(unittest.TestCase):
 
     @mock.patch('cloudbaseinit.utils.classloader.ClassLoader.load_class')
     def _test_get_os_utils(self, mock_load_class, fake_name):
-        os.name = fake_name
-        factory.get_os_utils()
+        with mock.patch.object(os, 'name', fake_name):
+            factory.get_os_utils()
         if fake_name == 'nt':
             mock_load_class.assert_called_with(
                 'cloudbaseinit.osutils.windows.WindowsUtils')
