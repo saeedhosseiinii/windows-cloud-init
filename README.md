@@ -13,25 +13,28 @@ place: the service, the folders, the options and the defaults have the same name
 ## What is new
 
 - **Change the IP address and restart. That is all.** A new address, gateway or DNS server from the
-  Cloud-Init tab is applied on the next boot, for IPv4 and IPv6. The scripts do not run again, and
-  a password that you changed inside Windows is kept.
+  Cloud-Init tab is applied on the next boot, for IPv4 and IPv6. If only the network changed, the
+  scripts do not run again, and a password that you changed inside Windows is kept. A change from a
+  static address to DHCP is not applied.
 - **The address goes to the right adapter.** With two or more adapters, Windows can list them in
   another order than Proxmox VE. The order of the virtual hardware is used now.
 - **Nothing is changed that you did not fill in.** No password on the Cloud-Init tab means that the
   password stays as it is, instead of a random one.
 - **Fewer restarts after Sysprep.** A clone of Windows Server on Proxmox VE is ready after one restart
   instead of two or three, a clone of Windows 11 after two instead of three.
+- **A disabled Administrator is enabled again,** if the Cloud-Init tab has a password or an SSH key.
+  Sysprep disables this user on Windows 11.
 - **SSH keys work for administrators.**
 - **Run everything again** with `cloudbase-init --reset`, for example before you make a template.
 
-The first four need options that are off by default and on in the
+The first five need options that are off by default and on in the
 [Proxmox VE sample](etc/cloudbase-init/cloudbase-init-proxmox.conf.sample).
 
 ## What is fixed
 
 | | Cloudbase-Init 1.1.8 | windows-cloud-init |
 | --- | --- | --- |
-| IP address changed in Proxmox VE | all scripts run again, the password is set again | only the network changes |
+| IP address changed in Proxmox VE | all scripts run again, the password is set again | only the network changes, with `network_config_update = on_change` |
 | SSH key for a user in the Administrators group | logon refused | works |
 | Passwords of cloud-config users | up to 20 characters | up to 127 characters |
 | IPv4 and IPv6 on one adapter | only the IPv6 address is set | both are set |
