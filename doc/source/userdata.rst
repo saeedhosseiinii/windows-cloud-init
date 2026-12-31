@@ -155,14 +155,15 @@ The following cloud-config directives are supported:
                  ---
                  node_ip: '{{ ds.meta_data.local_ipv4 }}'
 
-* set_timezone - Change the underlying timezone.
+* set_timezone - Change the underlying timezone. The value is an IANA name. The
+  key of cloud-init, *timezone*, does the same.
 
     *Example:*
 
     .. code-block:: yaml
 
         #cloud-config
-        set_timezone: Asia/Tbilisi
+        timezone: Asia/Tbilisi
 
 * set_hostname - Override the already default set hostname value (taken from metadata).
 

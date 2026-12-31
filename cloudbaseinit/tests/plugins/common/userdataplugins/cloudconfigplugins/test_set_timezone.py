@@ -45,6 +45,8 @@ class TestSetTimezone(unittest.TestCase):
                 'cloudconfigplugins.set_timezone.SetTimezonePlugin.process')
     def test_timezone_dispatch(self, mock_process_plugin):
         plugin = cloudconfig.CloudConfigPlugin()
-        plugin.process_non_multipart("set_timezone: America Standard Time")
-
-        mock_process_plugin.assert_called_once_with("America Standard Time")
+        # "timezone" is the key of cloud-init
+        for key in ("set_timezone", "timezone"):
+            mock_process_plugin.reset_mock()
+            plugin.process_non_multipart("%s: Europe/Berlin" % key)
+            mock_process_plugin.assert_called_once_with("Europe/Berlin")
