@@ -37,6 +37,9 @@ Only on some versions:
 The other options and the kinds of user data were tested with earlier builds of this code, many of them only
 on Server 2022.
 
+**Version 1.3.0 was not tested on a real Windows yet.** What is new in it has only unit tests, with a
+simulated Windows for the network changes.
+
 **Not tested:** other languages, a logon with Remote Desktop, other hypervisors, physical computers, and the
 other platforms of Cloudbase-Init, for example OpenStack, Amazon EC2 and Azure. The passwords were checked with
 the logon function of Windows.
@@ -45,10 +48,27 @@ the logon function of Windows.
 the old address and the end of the change, a second cut or another new address before the next boot is
 finished, and a real disk that loses its write cache.
 
+## New in 1.3.0
+
+Everything here is off by default. Without these options the network code works as in 1.2.0, and the
+upgrade itself changes no address.
+
+- **DHCP from the metadata**, with `network_apply_dhcp`: also from a static address to DHCP, for IPv4 and
+  IPv6 (DHCPv6 and router announcements), and with your own DNS servers next to DHCP.
+- **An image with a static address for a guest that has only the other IP version**, with
+  `network_remove_missing_ip_version`.
+- **New disks online** with one line, `san_policy = OnlineAll`. The plugin for it was not in the default
+  list before.
+- **The result of the last run** for other programs, with `status_file` and `cloudbase-init --status`.
+- **`timezone`** in a cloud-config, with names like `Europe/Berlin`. This worked before, but it was not
+  documented.
+
 ## Before you upgrade
 
-These changes have an effect without any new option:
+These changes have an effect without any new option. The first one is new in 1.3.0:
 
+- **`san_policy`** works without a change of `plugins`. If the option is already in your configuration
+  and had no effect, it is applied on the first start after the upgrade.
 - **HTTPS certificates of metadata services are checked now.** `https_allow_insecure` worked
   the wrong way round. With a private certificate, set `https_ca_bundle`, or
   `https_allow_insecure = true`.
@@ -72,6 +92,9 @@ These changes have an effect without any new option:
 | Option | Default | What it does |
 | --- | --- | --- |
 | `network_config_update` | `once` | `on_change` applies a changed IP address, gateway or DNS server on the next boot. If only the network changed, the password and the scripts are left alone, also on Proxmox VE, where every change gives a new instance id. A new password, SSH key or host name is still a new instance, so the scripts are executed again |
+| `network_apply_dhcp` | `false` | Applies the DHCP and IPv6 autoconfiguration entries of the metadata, with their DNS servers. On the first boot, the static address of the image is removed for that IP version. With `on_change`, a change from a static address to DHCP is applied later too |
+| `network_remove_missing_ip_version` | `false` | On the first boot, removes the static addresses, gateway and DNS servers of the image for an IP version that the metadata does not have |
+| `status_file` | empty | A JSON file with the result of the last run. `cloudbase-init --status` prints it |
 | `change_only_provided_settings` | `false` | Keeps the password, the user and WinRM as they are if the metadata does not provide them |
 | `enable_user_if_disabled` | `false` | `true` enables the user of the configuration if its account is disabled and the metadata has a password or public keys. The new password is set first, a random one if there are only keys. `false`: the state of the account is not changed. An enabled account stays enabled, a disabled one stays disabled. This program never disables an account because of this option |
 | `plugins_per_boot` | empty | Plugins that run at every boot |
@@ -183,8 +206,27 @@ Thanks to their authors.
   before the restart. Without them the configuration of Cloudbase-Init is used, and a later change on
   the drive can create the user `Admin` and execute the scripts again. Installing the same MSI over it
   is not enough.
-- With `on_change`, NIC teams and VLANs are not updated, and a change from a static address to
-  DHCP changes nothing.
+- With `on_change`, NIC teams and VLANs are not updated. A change from a static address to DHCP
+  changes nothing without `network_apply_dhcp`.
+- With `network_apply_dhcp`, a guest without an answer of a DHCP server has no address. The old one
+  is not set again, because it can already belong to another machine. It is in the log. Set a static
+  address in the metadata and restart to go back.
+- With `network_apply_dhcp`, an IP version with an address that was added by hand is not changed to DHCP
+  on a later boot, because Windows can remove this address. There is a warning in the log at every
+  boot until you remove the address.
+- With `on_change`, a change of the DNS servers in the metadata replaces the whole list of the adapter,
+  also a server that was added by hand.
+- With `network_config_update = once`, every change on the Cloud-Init tab of Proxmox VE is a first boot
+  for `network_apply_dhcp` and `network_remove_missing_ip_version`, so they remove addresses that were
+  added by hand. Use them with `on_change`.
+- The config drive of Proxmox VE (`configdrive2`) has the DNS servers of a Windows guest only next to a
+  static address. With DHCP for all IP versions they are not on the drive. `citype: nocloud` has them.
+- DHCP entries are read from the config drive and from NoCloud, not from MaaS and OpenNebula.
+- A static IPv6 gateway of the image with a link-local address, for example `fe80::1`, is not removed by
+  the two options, because Windows does not show if it came from the router.
+- `san_policy` does not bring a disk online that is already offline.
+- After a restart, `status_file` has the result of the previous run until the service starts. A script
+  that fails is only in the log.
 - With `on_change`, a new address that is already in use is refused. The old address stays, and
   the next boot tries again.
 - With `on_change`, the update stops with an error if Windows still has an old route that is equal
@@ -215,7 +257,9 @@ Thanks to their authors.
   its size.
 - A config drive with two `iface` blocks for one adapter and IP version: only the last address
   is set.
-- After `on_change` is enabled, the service has to run once before the network changes.
+- After `on_change` is enabled, the service has to run once before the network changes. Without that,
+  `network_apply_dhcp` and `network_remove_missing_ip_version` take the next change on the Cloud-Init tab
+  of Proxmox VE as a first boot, and remove addresses that were added by hand.
 - With `change_only_provided_settings`, a first boot that is stopped between creating the user
   and setting the password can leave a user with an unknown password.
 - With `on_change`, a salted hash of the metadata is saved in the registry. A short password

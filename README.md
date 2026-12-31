@@ -23,8 +23,10 @@ place: the service, the folders, the options and the defaults have the same name
   instead of two or three, a clone of Windows 11 after two instead of three.
 - **SSH keys work for administrators.**
 - **Run everything again** with `cloudbase-init --reset`, for example before you make a template.
+- **DHCP from the metadata**, also for a guest that had a static address. New in 1.3.0, not tested on a
+  real Windows yet.
 
-The first four need options that are off by default and on in the
+The first four and the last one need options that are off by default and on in the
 [Proxmox VE sample](etc/cloudbase-init/cloudbase-init-proxmox.conf.sample).
 
 ## What is fixed
