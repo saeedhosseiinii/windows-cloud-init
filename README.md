@@ -94,8 +94,10 @@ The option is the safer way, because it does not enable the account without a pa
 
 ## Upgrade from Cloudbase-Init
 
-Read [Before you upgrade](CHANGES.md#before-you-upgrade) first. Scripts and passwords are not
-executed or set again by the upgrade itself.
+Some fixes change the behavior without a new option. For example, HTTPS certificates of metadata
+services are checked now. See the list in [Before you upgrade](CHANGES.md#before-you-upgrade).
+
+The upgrade itself does not run the scripts or set the password again.
 
 To go back to Cloudbase-Init 1.1.8:
 
