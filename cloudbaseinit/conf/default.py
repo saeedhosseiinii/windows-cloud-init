@@ -248,6 +248,14 @@ class GlobalOptions(conf_base.Options):
                      'boot. The scripts that already ended are executed '
                      'again too, so all of them need to be safe to repeat'),
             cfg.StrOpt(
+                'status_file', default=None,
+                help='Path of a JSON file with the result of the last '
+                     'execution, for other programs. `status` is `running`, '
+                     '`restarting`, `done` or `error`. `errors` has the names '
+                     'of the plugins that failed, the details are in the '
+                     'log. The folder has to exist. `cloudbase-init --status` '
+                     'prints it'),
+            cfg.StrOpt(
                 'network_config_update',
                 default=constant.NETWORK_CONFIG_UPDATE_ONCE,
                 choices=[constant.NETWORK_CONFIG_UPDATE_ONCE,

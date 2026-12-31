@@ -27,6 +27,7 @@ from cloudbaseinit.osutils import factory as osutils_factory
 from cloudbaseinit.plugins.common import base as plugins_base
 from cloudbaseinit.plugins.common import constants as plugins_constant
 from cloudbaseinit.plugins import factory as plugins_factory
+from cloudbaseinit import status as status_module
 from cloudbaseinit.utils import log as logging
 from cloudbaseinit import version
 
@@ -37,6 +38,9 @@ LOG = oslo_logging.getLogger(__name__)
 
 class InitManager(object):
     _PLUGINS_CONFIG_SECTION = 'Plugins'
+
+    def __init__(self):
+        self.status = status_module.ExecutionStatus()
 
     def _get_plugins_section(self, instance_id):
         if not instance_id:
@@ -84,6 +88,7 @@ class InitManager(object):
                           'with error \'%(ex)s\'',
                           {'plugin_name': plugin_name, 'ex': ex})
                 LOG.exception(ex)
+                self.status.add_error(plugin_name, ex)
                 success = False
         elif not execute_plugin:
             LOG.debug('Plugin \'%s\' execution already done, skipping',
@@ -103,6 +108,7 @@ class InitManager(object):
                 LOG.error('plugin \'%(plugin_name)s\' failed with error '
                           '\'%(ex)s\'', {'plugin_name': plugin_name, 'ex': ex})
                 LOG.exception(ex)
+                self.status.add_error(plugin_name, ex)
                 success = False
         return success, reboot_required
 
@@ -202,6 +208,7 @@ class InitManager(object):
         if CONF.reset_service_password and sys.platform == 'win32':
             self._reset_service_password_and_respawn(osutils)
 
+        self.status.start()
         LOG.info('Cloudbase-Init version: %s', version.get_version())
         plugins_factory.check_plugins_per_boot()
         osutils.wait_for_boot_completion()
@@ -223,8 +230,9 @@ class InitManager(object):
             except exception.MetadataNotFoundException:
                 LOG.error("No metadata service found")
         if service:
-            LOG.info('Metadata service loaded: \'%s\'' %
-                     service.get_name())
+            service_name = service.get_name()
+            LOG.info('Metadata service loaded: \'%s\'' % service_name)
+            self.status.set_metadata_service(service_name)
 
             if CONF.metadata_report_provisioning_started:
                 LOG.info("Reporting provisioning started")
@@ -250,9 +258,12 @@ class InitManager(object):
         if reboot_required and CONF.allow_reboot:
             try:
                 LOG.info("Rebooting")
+                self.status.finish(reboot_required, restarting=True)
                 osutils.reboot()
             except Exception as ex:
                 LOG.error('reboot failed with error \'%s\'' % ex)
+                self.status.add_error("reboot", ex)
+                self.status.finish(reboot_required)
         else:
             LOG.info("Plugins execution done")
 
@@ -264,6 +275,7 @@ class InitManager(object):
                 except Exception as ex:
                     LOG.exception(ex)
 
+            self.status.finish(reboot_required)
             if CONF.stop_service_on_exit:
                 LOG.info("Stopping Cloudbase-Init service")
                 osutils.terminate()

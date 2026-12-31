@@ -16,6 +16,7 @@ import unittest
 import unittest.mock as mock
 
 from cloudbaseinit import shell
+from cloudbaseinit.tests import testutils
 
 
 @mock.patch("cloudbaseinit.shell.logging.setup")
@@ -41,3 +42,25 @@ class TestShell(unittest.TestCase):
         mock_conf.assert_called_once_with(["--config-file", "a.conf"])
         mock_reset.assert_called_once_with(mock_get_os_utils.return_value)
         mock_init_manager.assert_not_called()
+
+    @mock.patch("cloudbaseinit.shell.status.show", return_value=1)
+    @mock.patch("sys.argv",
+                ["cloudbase-init", "--config-file", "a.conf", "--status"])
+    def test_main_status(self, mock_show, mock_init_manager, mock_reset,
+                         mock_get_os_utils, mock_conf, mock_setup):
+        with self.assertRaises(SystemExit) as result:
+            shell.main()
+        self.assertEqual(1, result.exception.code)
+        mock_conf.assert_called_once_with(["--config-file", "a.conf"])
+        mock_setup.assert_not_called()
+        mock_init_manager.assert_not_called()
+
+    @mock.patch("sys.argv", ["cloudbase-init"])
+    def test_main_fails(self, mock_init_manager, *_):
+        manager = mock_init_manager.return_value
+        manager.configure_host.side_effect = error = ValueError("fake")
+        with testutils.LogSnatcher("cloudbaseinit.shell"):
+            self.assertRaises(ValueError, shell.main)
+        self.assertEqual(
+            [mock.call.add_error("cloudbase-init", error),
+             mock.call.finish()], manager.status.mock_calls)

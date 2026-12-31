@@ -22,6 +22,7 @@ from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit import init
 from cloudbaseinit import instance
 from cloudbaseinit.osutils import factory as osutils_factory
+from cloudbaseinit import status
 from cloudbaseinit.utils import log as logging
 
 CONF = cloudbaseinit_conf.CONF
@@ -29,19 +30,30 @@ CONF = cloudbaseinit_conf.CONF
 LOG = oslo_logging.getLogger(__name__)
 
 RESET_ARGUMENT = "--reset"
+STATUS_ARGUMENT = "--status"
 
 
 def main():
-    # Not an option of the configuration, it would reset the state every time
-    args = [arg for arg in sys.argv[1:] if arg != RESET_ARGUMENT]
+    # Not options of the configuration, they would be used every time
+    args = [arg for arg in sys.argv[1:]
+            if arg not in (RESET_ARGUMENT, STATUS_ARGUMENT)]
     CONF(args)
+    if STATUS_ARGUMENT in sys.argv[1:]:
+        # Without the log, the service can have the file open
+        sys.exit(status.show())
     logging.setup('cloudbaseinit')
 
     try:
         if RESET_ARGUMENT in sys.argv[1:]:
             instance.reset(osutils_factory.get_os_utils())
             return
-        init.InitManager().configure_host()
+        manager = init.InitManager()
+        try:
+            manager.configure_host()
+        except Exception as exc:
+            manager.status.add_error("cloudbase-init", exc)
+            manager.status.finish()
+            raise
     except Exception as exc:
         LOG.exception(exc)
         raise
