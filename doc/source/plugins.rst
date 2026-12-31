@@ -115,9 +115,16 @@ Setting hostname (MAIN)
 Sets the instance hostname. The hostname gets truncated to 15 characters for
 Netbios compatibility reasons if `netbios_host_name_compatibility` is set.
 
+If the metadata has no host name, `host_name_from_user_data = true` takes the
+`hostname` of a cloud-config in the user data. Templates and multi-part user
+data are not used for this, there the user data plugin sets the name as before.
+In "cloudbase-init-unattend.conf" this sets the name during the Sysprep phase,
+so the user data plugin does not have to restart Windows for it.
+
 Config options:
 
     * netbios_host_name_compatibility (bool: True)
+    * host_name_from_user_data (bool: False)
 
 Notes:
 

@@ -11,6 +11,8 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+#
+#    Modified by the windows-cloud-init contributors.
 
 
 """Config options available all across the project."""
@@ -37,10 +39,9 @@ class GlobalOptions(conf_base.Options):
                      'service must be gracefully stopped before exiting'),
             cfg.BoolOpt(
                 'check_latest_version', default=False,
-                help='Check if there is a newer version of cloudbase-init '
-                     'available.  If this option is activated, a log '
-                     'message  will be  emitted if there is a newer version '
-                     'available.'),
+                help='Has no effect. It is only accepted because existing '
+                     'configuration files have it. New versions are not '
+                     'checked.'),
             cfg.IntOpt(
                 'retry_count', default=5,
                 help='Max. number of attempts for fetching metadata in '
@@ -61,6 +62,12 @@ class GlobalOptions(conf_base.Options):
                 'netbios_host_name_compatibility', default=True,
                 help='Truncates the hostname to 15 characters for Netbios '
                      'compatibility'),
+            cfg.BoolOpt(
+                'host_name_from_user_data', default=False,
+                help='The host name plugin takes the "hostname" of a '
+                     'cloud-config in the user data if the metadata has no '
+                     'host name, so that it is set before the user data is '
+                     'executed.'),
             cfg.StrOpt(
                 'logging_serial_port_settings', default=None,
                 help='Serial port logging settings. Format: '

@@ -11,6 +11,8 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+#
+#    Modified by the windows-cloud-init contributors.
 
 import sys
 import unittest
@@ -384,19 +386,23 @@ class TestInitManager(unittest.TestCase):
         self._test_configure_host_with_logging(
             extra_logging=['Reporting provisioning failed', 'Rebooting'])
 
-    @testutils.ConfPatcher('check_latest_version', False)
-    @mock.patch('cloudbaseinit.version.check_latest_version')
-    def test_configure_host(self, mock_check_last_version):
-        self._init._check_latest_version()
+    def _test_check_latest_version(self, expected_logging):
+        with mock.patch('requests.get') as mock_get:
+            with testutils.LogSnatcher('cloudbaseinit.init') as snatcher:
+                self._init._check_latest_version()
 
-        self.assertFalse(mock_check_last_version.called)
+        self.assertEqual(expected_logging, snatcher.output)
+        mock_get.assert_not_called()
+
+    @testutils.ConfPatcher('check_latest_version', False)
+    def test_check_latest_version_disabled(self):
+        self._test_check_latest_version([])
 
     @testutils.ConfPatcher('check_latest_version', True)
-    @mock.patch('cloudbaseinit.version.check_latest_version')
-    def test_configure_host_with_version_check(self, mock_check_last_version):
-        self._init._check_latest_version()
-
-        mock_check_last_version.assert_called_once()
+    def test_check_latest_version_has_no_effect(self):
+        self._test_check_latest_version(
+            ['The option "check_latest_version" has no effect, new versions '
+             'are not checked'])
 
     @mock.patch('os.path.basename')
     @mock.patch("sys.executable")
