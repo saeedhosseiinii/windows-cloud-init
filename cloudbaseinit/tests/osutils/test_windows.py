@@ -1218,6 +1218,20 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         ret_vals = [[1], [7]]
         self._test_wait_for_boot_completion(ret_vals=ret_vals)
 
+    def test_is_setup_in_progress(self):
+        for value in (0, 1):
+            self._winreg_mock.QueryValueEx.return_value = [value]
+
+            self.assertIs(bool(value),
+                          self._winutils.is_setup_in_progress())
+
+            self._winreg_mock.OpenKey.assert_called_with(
+                self._winreg_mock.HKEY_LOCAL_MACHINE, "SYSTEM\\Setup", 0,
+                self._winreg_mock.KEY_READ)
+            key = self._winreg_mock.OpenKey.return_value.__enter__.return_value
+            self._winreg_mock.QueryValueEx.assert_called_with(
+                key, "SystemSetupInProgress")
+
     @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
                 '._get_service_handle')
     def test_check_service(self, mock_get_service_handle):

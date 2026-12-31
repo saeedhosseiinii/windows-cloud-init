@@ -1459,6 +1459,11 @@ class WindowsUtils(base.BaseOSUtils):
             if machine_uuid.replace("-", "").strip("0").strip("F"):
                 return machine_uuid
 
+    def is_setup_in_progress(self):
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, "SYSTEM\\Setup", 0,
+                            winreg.KEY_READ) as key:
+            return winreg.QueryValueEx(key, "SystemSetupInProgress")[0] == 1
+
     def wait_for_boot_completion(self):
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,

@@ -157,6 +157,10 @@ class BaseOSUtils(object):
     def get_machine_uuid(self):
         """Get the UUID of the (virtual) hardware, None if it has none."""
 
+    def is_setup_in_progress(self):
+        """True while the setup of the operating system is running."""
+        return False
+
     def wait_for_boot_completion(self):
         pass
 

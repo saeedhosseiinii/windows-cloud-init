@@ -31,10 +31,11 @@ class SetHostNamePluginPluginTests(unittest.TestCase):
     @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
     @mock.patch('cloudbaseinit.utils.hostname.set_hostname')
     def _test_execute(self, mock_set_hostname, mock_get_os_utils,
-                      hostname_exists=False):
+                      hostname_exists=False, setup_in_progress=False):
         new_hostname = 'hostname'
         shared_data = 'fake_shared_data'
-        mock_get_os_utils.return_value = None
+        mock_osutils = mock_get_os_utils.return_value
+        mock_osutils.is_setup_in_progress.return_value = setup_in_progress
         mock_service = mock.MagicMock()
         if hostname_exists:
             mock_service.get_host_name.return_value = new_hostname
@@ -48,15 +49,19 @@ class SetHostNamePluginPluginTests(unittest.TestCase):
 
         if hostname_exists:
             mock_set_hostname.assert_called_once_with(
-                None, new_hostname)
+                mock_osutils, new_hostname)
         else:
             self.assertFalse(mock_set_hostname.called)
 
-        self.assertEqual((base.PLUGIN_EXECUTION_DONE, hostname_exists),
-                         response)
+        status = (base.PLUGIN_EXECUTE_ON_NEXT_BOOT if setup_in_progress
+                  else base.PLUGIN_EXECUTION_DONE)
+        self.assertEqual((status, hostname_exists), response)
 
     def test_execute_new_hostname(self):
         self._test_execute(hostname_exists=True)
+
+    def test_execute_during_setup(self):
+        self._test_execute(hostname_exists=True, setup_in_progress=True)
 
     def test_execute_no_hostname(self):
         self._test_execute(hostname_exists=False)
@@ -72,6 +77,8 @@ class SetHostNamePluginPluginTests(unittest.TestCase):
         else:
             mock_service.get_decoded_user_data.return_value = user_data
         mock_set_hostname.return_value = (expected_host_name, True)
+        mock_get_os_utils.return_value.is_setup_in_progress.return_value = (
+            False)
 
         response = self._sethostname_plugin.execute(mock_service, {})
 

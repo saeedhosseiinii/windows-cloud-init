@@ -68,4 +68,9 @@ class SetHostNamePlugin(base.BasePlugin):
         (_, reboot_required) = hostname.set_hostname(
             osutils, metadata_host_name)
 
+        if osutils.is_setup_in_progress():
+            # The last phase of the setup of Windows 11 gives the system a
+            # random name, so the service has to check the name once more
+            return base.PLUGIN_EXECUTE_ON_NEXT_BOOT, reboot_required
+
         return base.PLUGIN_EXECUTION_DONE, reboot_required
