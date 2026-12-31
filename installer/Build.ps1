@@ -61,8 +61,8 @@ New-Item -ItemType Directory $actions, $objects | Out-Null
 Expand-Archive (Get-VerifiedFile $PythonUrl $PythonSha256) $python
 Expand-Archive (Get-VerifiedFile $WixUrl $WixSha256) $wix
 
-# The service has no user interface.
-"DLLs\_tkinter.pyd", "DLLs\tcl*.dll", "DLLs\tk*.dll", "tcl", "Lib\tkinter", "Lib\idlelib", "Lib\turtledemo" |
+# The service needs no user interface and no Python manual.
+"Doc", "DLLs\_tkinter.pyd", "DLLs\tcl*.dll", "DLLs\tk*.dll", "tcl", "Lib\tkinter", "Lib\idlelib", "Lib\turtledemo" |
     ForEach-Object { Join-Path $python $_ } | Where-Object { Test-Path $_ } |
     ForEach-Object { Remove-Item -Recurse -Force $_ }
 
