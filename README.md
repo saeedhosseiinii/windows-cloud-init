@@ -51,7 +51,7 @@ The full list, with the issue numbers and the 16 open pull requests that are inc
    Cloudbase-Init is replaced, and its configuration is kept.
 2. Add the lines of the
    [Proxmox VE sample](etc/cloudbase-init/cloudbase-init-proxmox.conf.sample) to
-   `C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf`, and the three
+   `C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf`, and the two
    that its header names also to `cloudbase-init-unattend.conf` in the same folder.
 3. Run Sysprep with the `Unattend.xml` of the same folder, as an administrator in `cmd`. Then convert
    the virtual machine to a template:

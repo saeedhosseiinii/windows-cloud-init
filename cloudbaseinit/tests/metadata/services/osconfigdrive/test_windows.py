@@ -11,11 +11,14 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+#
+#    Modified by the windows-cloud-init contributors.
 
 
 import importlib
 import itertools
 import os
+import tempfile
 import unittest
 import unittest.mock as mock
 
@@ -97,6 +100,29 @@ class TestWindowsConfigDriveManager(unittest.TestCase):
     def test_check_for_config_drive_empty_label(self):
         self._test_check_for_config_drive(label=None, exists=False,
                                           fail=True)
+
+    def _check_nocloud_drive(self, files, metadata_file="meta-data"):
+        self.osutils.get_volume_label.return_value = "cidata"
+        with tempfile.TemporaryDirectory() as drive:
+            for name in files:
+                open(os.path.join(drive, name), "w").close()
+            with self.snatcher:
+                return self._config_manager._check_for_config_drive(
+                    drive, "cidata", metadata_file)
+
+    def test_check_for_config_drive_names(self):
+        for files, metadata_file, found in (
+                (["META_DATA"], "meta-data", True),
+                (["meta-data"], "meta-data", True),
+                (["meta-data", "META_DATA"], "meta-data", True),
+                (["USER_DATA", "NETWORK_CONFIG"], "meta-data", False),
+                (["META_DATA"], "META_DATA", True),
+                (["my-file"], "my-file", True),
+                (["MY_FILE"], "my-file", True),
+                (["META_DATA", "meta-data"], "my-file", False)):
+            with self.subTest(files=files, metadata_file=metadata_file):
+                self.assertEqual(
+                    found, self._check_nocloud_drive(files, metadata_file))
 
     def _test_get_iso_file_size(self, fixed=True, small=False,
                                 found_iso=True):

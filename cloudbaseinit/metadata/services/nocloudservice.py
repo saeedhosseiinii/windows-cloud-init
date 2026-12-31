@@ -23,6 +23,7 @@ from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit import exception
 from cloudbaseinit.metadata.services import base
 from cloudbaseinit.metadata.services import baseconfigdrive
+from cloudbaseinit.metadata.services.osconfigdrive import base as drive_base
 from cloudbaseinit.models import network as network_model
 from cloudbaseinit.utils import debiface
 from cloudbaseinit.utils import network as network_utils
@@ -717,6 +718,14 @@ class NoCloudConfigDriveService(baseconfigdrive.BaseConfigDriveService):
             CONF.nocloud.userdata_file)
         self._meta_data = {}
         self._network_file = CONF.nocloud.network_file
+
+    def _get_data(self, path):
+        get_data = super(NoCloudConfigDriveService, self)._get_data
+        try:
+            return get_data(path)
+        except base.NotExistingMetadataException:
+            # Proxmox VE writes this drive without long names
+            return get_data(drive_base.get_iso_name(path))
 
     def get_user_data(self):
         return self._get_cache_data(self._userdata_file)

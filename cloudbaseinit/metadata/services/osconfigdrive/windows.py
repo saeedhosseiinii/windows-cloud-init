@@ -11,6 +11,8 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+#
+#    Modified by the windows-cloud-init contributors.
 
 
 import itertools
@@ -50,12 +52,11 @@ class WindowsConfigDriveManager(base.BaseConfigDriveManager):
         self._osutils = osutils_factory.get_os_utils()
 
     def _meta_data_file_exists(self, drive, metadata_file):
-        metadata_file = os.path.join(drive, metadata_file)
+        for name in (metadata_file, base.get_iso_name(metadata_file)):
+            if os.path.exists(os.path.join(drive, name)):
+                return True
 
-        if os.path.exists(metadata_file):
-            return True
-
-        LOG.debug('%s not found', metadata_file)
+        LOG.debug('%s not found', os.path.join(drive, metadata_file))
         return False
 
     def _check_for_config_drive(self, drive, required_drive_label,

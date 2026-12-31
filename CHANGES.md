@@ -50,8 +50,7 @@ finished, and a real disk that loses its write cache.
 
 ## New in 1.3.0
 
-Everything here is off by default. Without these options the network code works as in 1.2.0, and the
-upgrade itself changes no address.
+The options are off by default. Without them the network code works as in 1.2.0.
 
 - **DHCP from the metadata**, with `network_apply_dhcp`: also from a static address to DHCP, for IPv4 and
   IPv6 (DHCPv6 and router announcements), and with your own DNS servers next to DHCP.
@@ -60,15 +59,23 @@ upgrade itself changes no address.
 - **New disks online** with one line, `san_policy = OnlineAll`. The plugin for it was not in the default
   list before.
 - **The result of the last run** for other programs, with `status_file` and `cloudbase-init --status`.
+- **`citype: nocloud` of Proxmox VE** works without the three file names in the `[nocloud]` section.
+  Proxmox VE writes this drive without long names, so Windows shows `META_DATA` and not `meta-data`. If
+  a configured name is not on the drive, it is tried in this form too. Configurations with the three lines
+  still work. Not tested on a real Windows yet.
 - **`timezone`** in a cloud-config, with names like `Europe/Berlin`. This worked before, but it was not
   documented.
 
 ## Before you upgrade
 
-These changes have an effect without any new option. The first one is new in 1.3.0:
+These changes have an effect without any new option. The first two are new in 1.3.0:
 
 - **`san_policy`** works without a change of `plugins`. If the option is already in your configuration
   and had no effect, it is applied on the first start after the upgrade.
+- **A NoCloud drive of Proxmox VE** that was not found before, because the `[nocloud]` file names were
+  not set, is found now if `NoCloudConfigDriveService` is in `metadata_services`. The first start after
+  the upgrade is then a first boot: the network and the password are set and the scripts are executed.
+  If only some of the three names were set, the other files are found now too.
 - **HTTPS certificates of metadata services are checked now.** `https_allow_insecure` worked
   the wrong way round. With a private certificate, set `https_ca_bundle`, or
   `https_allow_insecure = true`.

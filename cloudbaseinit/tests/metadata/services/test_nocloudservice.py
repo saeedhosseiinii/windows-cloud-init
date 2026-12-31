@@ -17,6 +17,7 @@
 import ddt
 import importlib
 import os
+import tempfile
 import textwrap
 import unittest
 import unittest.mock as mock
@@ -33,6 +34,8 @@ from cloudbaseinit.utils import serialization
 
 
 MODULE_PATH = "cloudbaseinit.metadata.services.nocloudservice"
+NORMAL_NAMES = ("meta-data", "user-data", "network-config")
+ISO_NAMES = ("META_DATA", "USER_DATA", "NETWORK_CONFIG")
 NOCLOUD_NETWORK_CONFIG_TEST_DATA_V1_EMPTY_CONFIG = """
 network:
   version: 1
@@ -599,6 +602,72 @@ class TestNoCloudConfigDriveService(unittest.TestCase):
             mock_join.assert_called_with(
                 self._config_drive._metadata_path, fake_path)
             mock_normpath.assert_called_once_with(mock_join.return_value)
+
+    def _get_service(self, files, **options):
+        """Get a service that has loaded a drive with these files"""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for name, content in files.items():
+            with open(os.path.join(folder.name, name), "w") as stream:
+                stream.write(content)
+        for name, value in options.items():
+            patcher = testutils.ConfPatcher(name, value, "nocloud")
+            patcher.__enter__()
+            self.addCleanup(patcher.__exit__, None, None, None)
+        service = self.configdrive_module.NoCloudConfigDriveService()
+        service._metadata_path = folder.name
+        return service
+
+    def _check_files(self, service, suffix):
+        self.assertEqual("id-" + suffix, service.get_instance_id())
+        self.assertEqual(("user " + suffix).encode(), service.get_user_data())
+        self.assertEqual(["eth-" + suffix], [
+            link.name for link in service.get_network_details_v2().links])
+
+    @staticmethod
+    def _get_files(names, suffix):
+        return dict(zip(names, (
+            "instance-id: id-" + suffix, "user " + suffix,
+            "version: 1\nconfig:\n- type: physical\n  name: eth-%s\n"
+            "  mac_address: '00:11:22:33:44:55'\n"
+            "  subnets: []\n" % suffix)))
+
+    def test_iso_names(self):
+        self._check_files(
+            self._get_service(self._get_files(ISO_NAMES, "iso")), "iso")
+
+    def test_normal_names(self):
+        self._check_files(
+            self._get_service(self._get_files(NORMAL_NAMES, "a")), "a")
+
+    def test_normal_names_win(self):
+        files = self._get_files(NORMAL_NAMES, "a")
+        files.update(self._get_files(ISO_NAMES, "iso"))
+        self._check_files(self._get_service(files), "a")
+
+    def test_own_names(self):
+        files = self._get_files(["my-meta", "my-user", "my-net"], "own")
+        files.update(self._get_files(NORMAL_NAMES, "a"))
+        files.update(self._get_files(ISO_NAMES, "iso"))
+        self._check_files(self._get_service(
+            files, metadata_file="my-meta", userdata_file="my-user",
+            network_file="my-net"), "own")
+
+    def test_configured_iso_names(self):
+        self._check_files(self._get_service(
+            self._get_files(ISO_NAMES, "iso"), metadata_file="META_DATA",
+            userdata_file="USER_DATA", network_file="NETWORK_CONFIG"), "iso")
+
+    def test_missing_optional_files(self):
+        for name in ("META_DATA", "meta-data"):
+            service = self._get_service({name: "instance-id: id"})
+            with testutils.LogSnatcher(MODULE_PATH) as snatcher:
+                self.assertEqual("id", service.get_instance_id())
+                self.assertRaises(base.NotExistingMetadataException,
+                                  service.get_user_data)
+                self.assertIsNone(service.get_network_details_v2())
+            self.assertEqual(["V2 network metadata not found"],
+                             snatcher.output)
 
     @mock.patch('shutil.rmtree')
     @mock.patch('cloudbaseinit.metadata.services.baseconfigdrive.'

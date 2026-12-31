@@ -137,7 +137,10 @@ The default folder structure for NoCloud is:
 
 The user-data and meta-data files respect the EC2 metadata service format.
 
-The names of the meta-data and user-data files can be configured.
+The names of the meta-data, user-data and network-config files can be
+configured. If a file is not on the drive, its ISO 9660 name is tried, for
+example `META_DATA` for `meta-data`. Proxmox VE writes the drive without the
+long names that Windows reads. This was not tested on a real Windows yet.
 
 Capabilities:
 
@@ -163,6 +166,7 @@ Config options for `nocloud` section:
 
     * metadata_file (string: "meta-data")
     * userdata_file (string: "user-data")
+    * network_file (string: "network-config")
 
 Example metadata:
 

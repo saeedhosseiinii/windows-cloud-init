@@ -11,9 +11,19 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+#
+#    Modified by the windows-cloud-init contributors.
 
 import abc
 import tempfile
+
+
+def get_iso_name(path):
+    """Get the name of a file on an ISO drive without long names (Joliet).
+
+    ISO 9660 has only upper case letters, and "_" in the place of "-".
+    """
+    return path.replace("-", "_").upper()
 
 
 class BaseConfigDriveManager(object, metaclass=abc.ABCMeta):
