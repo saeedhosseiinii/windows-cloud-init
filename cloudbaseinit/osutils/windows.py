@@ -1053,6 +1053,18 @@ class WindowsUtils(base.BaseOSUtils):
                 'Network interface with name "%s" not found' %
                 interface_name)
         net_interface = net_interface[0]
+        if enable_dhcp and address_family == AF_INET:
+            # With "put" the DHCP client of Windows cancels its own first
+            # request, and the next one follows only two minutes later
+            conn = wmi.WMI(moniker='//./root/cimv2')
+            adapter_config = conn.Win32_NetworkAdapterConfiguration(
+                InterfaceIndex=net_interface.InterfaceIndex)[0]
+            (ret_val,) = adapter_config.EnableDHCP()
+            if not ret_val:
+                return
+            # For example an adapter that is not connected
+            LOG.debug("EnableDHCP of adapter \"%(name)s\" returned %(code)s",
+                      {"name": interface_name, "code": ret_val})
         net_interface.Dhcp = enable_dhcp_value
         net_interface.put()
 

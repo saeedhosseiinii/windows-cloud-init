@@ -16,7 +16,8 @@
 
 The fake one follows what is known about Windows: it removes the static
 addresses of an IP version when DHCP is enabled for it, keeps the static
-gateway, and refuses a static address while DHCP is enabled.
+gateway, and refuses a static address while DHCP is enabled. If DHCP for IPv4
+is enabled with MSFT_NetIPInterface, there is no lease for two minutes.
 """
 
 import importlib
@@ -125,6 +126,7 @@ class FakeWindows(object):
         self.routes = []
         self.dns = {2: [], 23: []}
         self.dhcp_server = True
+        self.connected = True
         self.duplicates = []
         self.failures = []
         self.changes = []
@@ -133,7 +135,7 @@ class FakeWindows(object):
         for family in (2, 23):
             interface = FakeObject(
                 InterfaceAlias=NAME, AddressFamily=family, Dhcp=1,
-                RouterDiscovery=1)
+                RouterDiscovery=1, InterfaceIndex=5)
             interface.put = lambda interface=interface: self._put(interface)
             self.interfaces[family] = interface
             self._enabled = {2: 1, 23: 1}
@@ -176,6 +178,18 @@ class FakeWindows(object):
             self._add_address(family, address, DHCP)
             self._add_route(family, DEFAULT_ROUTES[family], gateway, DHCP)
 
+    def get_adapter_config(self, InterfaceIndex):
+        assert InterfaceIndex == 5
+        return [FakeObject(EnableDHCP=self._enable_dhcp)]
+
+    def _enable_dhcp(self):
+        if not self.connected:
+            return (84,)
+        self.interfaces[2].Dhcp = 1
+        self._put(self.interfaces[2])
+        self._add_lease(2)
+        return (0,)
+
     def _put(self, interface):
         family = interface.AddressFamily
         self.change("dhcp", family, interface.Dhcp)
@@ -188,7 +202,8 @@ class FakeWindows(object):
             if (address.AddressFamily, address.PrefixOrigin) !=
             (family, removed)]
         if interface.Dhcp:
-            self._add_lease(family)
+            if family == 23:
+                self._add_lease(family)
         else:
             self.routes[:] = [
                 route for route in self.routes
@@ -291,6 +306,8 @@ class DHCPTestCase(unittest.TestCase):
         conn = mock.Mock()
         conn.MSFT_NetIPInterface.side_effect = self._windows.get_interfaces
         conn.MSFT_DnsClientServerAddress.side_effect = self._windows.get_dns
+        conn.Win32_NetworkAdapterConfiguration.side_effect = (
+            self._windows.get_adapter_config)
         for name, instances, create in (
                 ("MSFT_NetIPAddress", self._windows.addresses,
                  self._windows.create_address),

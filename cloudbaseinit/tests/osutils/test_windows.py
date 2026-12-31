@@ -2298,9 +2298,12 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
     def test_fix_network_adapter_dhcp_network_adapter_late(self):
         self._test_fix_network_adapter_dhcp(False, found_after=2)
 
+    def test_fix_network_adapter_dhcp_not_connected(self):
+        self._test_fix_network_adapter_dhcp(False, ret_val=84)
+
     @mock.patch('time.sleep')
     def _test_fix_network_adapter_dhcp(self, no_net_interface_found,
-                                       mock_sleep, found_after=0):
+                                       mock_sleep, found_after=0, ret_val=0):
         mock_interface_name = "eth12"
         mock_enable_dhcp = True
         mock_address_family = self.windows_utils.AF_INET
@@ -2308,6 +2311,9 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         conn = self._wmi_mock.WMI.return_value
         existing_net_interface = mock.Mock()
         existing_net_interface.Dhcp = 0
+        mock_enable = (conn.Win32_NetworkAdapterConfiguration
+                       .return_value.__getitem__.return_value.EnableDHCP)
+        mock_enable.return_value = (ret_val,)
 
         if found_after:
             conn.MSFT_NetIPInterface.side_effect = (
@@ -2333,8 +2339,28 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
             self.assertEqual(found_after + 1,
                              conn.MSFT_NetIPInterface.call_count)
             self.assertEqual(found_after, mock_sleep.call_count)
-            self.assertEqual(existing_net_interface.Dhcp, 1)
-            existing_net_interface.put.assert_called_once()
+            conn.Win32_NetworkAdapterConfiguration.assert_called_once_with(
+                InterfaceIndex=existing_net_interface.InterfaceIndex)
+            mock_enable.assert_called_once_with()
+            if ret_val:
+                self.assertEqual(existing_net_interface.Dhcp, 1)
+                existing_net_interface.put.assert_called_once()
+            else:
+                existing_net_interface.put.assert_not_called()
+
+    def test_fix_network_adapter_dhcp_put(self):
+        conn = self._wmi_mock.WMI.return_value
+        for family, enable in ((self.windows_utils.AF_INET, False),
+                               (self.windows_utils.AF_INET6, True),
+                               (self.windows_utils.AF_INET6, False)):
+            net_interface = mock.Mock()
+            conn.MSFT_NetIPInterface.return_value = [net_interface]
+
+            self._winutils._fix_network_adapter_dhcp("eth12", enable, family)
+
+            self.assertEqual(int(enable), net_interface.Dhcp)
+            net_interface.put.assert_called_once_with()
+        conn.Win32_NetworkAdapterConfiguration.assert_not_called()
 
     @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
                 '.check_sysnative_dir_exists')
@@ -3291,6 +3317,14 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         conn.MSFT_NetRoute = self._routes
         self._interface = mock.Mock(Dhcp=dhcp)
         conn.MSFT_NetIPInterface.return_value = [self._interface]
+
+        def enable_dhcp():
+            self._interface.Dhcp = 1
+            return (0,)
+
+        adapter_config = mock.Mock()
+        adapter_config.EnableDHCP.side_effect = enable_dhcp
+        conn.Win32_NetworkAdapterConfiguration.return_value = [adapter_config]
 
         for address in addresses:
             ip_address, prefix_len = address.split("/")
