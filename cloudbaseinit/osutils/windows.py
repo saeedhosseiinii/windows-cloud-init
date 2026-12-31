@@ -1458,6 +1458,20 @@ class WindowsUtils(base.BaseOSUtils):
                 net_interface.RouterDiscovery = ROUTER_DISCOVERY_ENABLED
                 net_interface.put()
 
+    @staticmethod
+    def _solicit_routers(name):
+        """Ask the routers for the default route and the addresses now.
+
+        Windows does this only when router discovery is enabled. The next
+        advertisement without it can be minutes away.
+        """
+        conn = wmi.WMI(moniker='//./root/standardcimv2')
+        for net_interface in conn.MSFT_NetIPInterface(
+                InterfaceAlias=name, AddressFamily=AF_INET6):
+            for value in (ROUTER_DISCOVERY_DISABLED, ROUTER_DISCOVERY_ENABLED):
+                net_interface.RouterDiscovery = value
+                net_interface.put()
+
     def enable_dhcp(self, name, ip_version, old_addresses=(),
                     old_gateways=()):
         """Enable DHCP, for IPv6 also the addresses of the routers.
@@ -1505,6 +1519,9 @@ class WindowsUtils(base.BaseOSUtils):
                     conn, name, family, gateway,
                     [netaddr.IPNetwork(address) for address in old_addresses])
             raise
+        if ip_version == 6:
+            # The default route of the router is gone after the change
+            self._solicit_routers(name)
 
     def reset_dns_nameservers(self, name, ip_version, old_nameservers=None):
         """Use the DNS servers of DHCP and of the routers again.

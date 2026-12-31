@@ -18,6 +18,8 @@ The fake one follows what is known about Windows: it removes the static
 addresses of an IP version when DHCP is enabled for it, keeps the static
 gateway, and refuses a static address while DHCP is enabled. If DHCP for IPv4
 is enabled with MSFT_NetIPInterface, there is no lease for two minutes.
+The route and the address of the router arrive only when router discovery is
+enabled again.
 """
 
 import importlib
@@ -132,10 +134,11 @@ class FakeWindows(object):
         self.changes = []
         self.power_cut = None
         self.interfaces = {}
+        self.router_discovery = 1
         for family in (2, 23):
             interface = FakeObject(
                 InterfaceAlias=NAME, AddressFamily=family, Dhcp=1,
-                RouterDiscovery=1, InterfaceIndex=5)
+                InterfaceIndex=5)
             interface.put = lambda interface=interface: self._put(interface)
             self.interfaces[family] = interface
             self._enabled = {2: 1, 23: 1}
@@ -178,6 +181,21 @@ class FakeWindows(object):
             self._add_address(family, address, DHCP)
             self._add_route(family, DEFAULT_ROUTES[family], gateway, DHCP)
 
+    def _remove_lease(self, family):
+        for instances, name in ((self.addresses, "PrefixOrigin"),
+                                (self.routes, "origin")):
+            instances[:] = [
+                instance for instance in instances
+                if (instance.AddressFamily, getattr(instance, name)) !=
+                (family, DHCP)]
+
+    def start(self):
+        """The start of Windows, it asks the router then."""
+        if (self.router_discovery and self._enabled[23] and
+                not any((route.AddressFamily, route.origin) == (23, DHCP)
+                        for route in self.routes)):
+            self._add_lease(23)
+
     def get_adapter_config(self, InterfaceIndex):
         assert InterfaceIndex == 5
         return [FakeObject(EnableDHCP=self._enable_dhcp)]
@@ -192,6 +210,13 @@ class FakeWindows(object):
 
     def _put(self, interface):
         family = interface.AddressFamily
+        if (family == 23 and
+                interface.RouterDiscovery != self.router_discovery):
+            self.change("router discovery", interface.RouterDiscovery)
+            self.router_discovery = interface.RouterDiscovery
+            self._remove_lease(family)
+            self.start()
+            return
         self.change("dhcp", family, interface.Dhcp)
         if interface.Dhcp == self._enabled[family]:
             return
@@ -201,17 +226,13 @@ class FakeWindows(object):
             address for address in self.addresses
             if (address.AddressFamily, address.PrefixOrigin) !=
             (family, removed)]
-        if interface.Dhcp:
-            if family == 23:
-                self._add_lease(family)
-        else:
-            self.routes[:] = [
-                route for route in self.routes
-                if (route.AddressFamily, route.origin) != (family, DHCP)]
+        if not interface.Dhcp:
+            self._remove_lease(family)
 
     def get_interfaces(self, InterfaceAlias, AddressFamily):
         interface = self.interfaces[AddressFamily]
         interface.Dhcp = self._enabled[AddressFamily]
+        interface.RouterDiscovery = self.router_discovery
         return [interface]
 
     def create_address(self, AddressFamily, InterfaceAlias, IPAddress,
@@ -384,6 +405,7 @@ class DHCPTestCase(unittest.TestCase):
 
     def _boot(self, network, instance_id="id1", password="a", success=True):
         """Execute the plugin as at a boot, and return its warnings"""
+        self._windows.start()
         service = self._get_service(network, instance_id, password)
         with testutils.LogSnatcher("cloudbaseinit") as snatcher:
             instance_id = instance.get_instance_id(self._osutils, service)
@@ -480,10 +502,10 @@ class TestFirstBoot(DHCPTestCase):
     def test_ipv6_auto(self):
         self._windows.set_static(
             6, ["2001:db8:9::9/64"], "2001:db8:9::1", ["2001:db8:9::53"])
-        self._windows.interfaces[23].RouterDiscovery = 0
+        self._windows.router_discovery = 0
         self._boot(AUTO6)
         self._assert_network(ON_DHCP)
-        self.assertEqual(1, self._windows.interfaces[23].RouterDiscovery)
+        self.assertEqual(1, self._windows.router_discovery)
 
     def test_static_and_auto(self):
         self._windows.set_static(6, ["2001:db8:9::9/64"], "2001:db8:9::1")
