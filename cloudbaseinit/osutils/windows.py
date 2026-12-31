@@ -1450,9 +1450,9 @@ class WindowsUtils(base.BaseOSUtils):
                     old_gateways=()):
         """Enable DHCP, for IPv6 also the addresses of the routers.
 
-        Nothing is removed if DHCP is already enabled: Windows does not keep
-        static addresses then, and the DHCP server can give the same address
-        and the same gateway again.
+        Nothing is removed if DHCP is already enabled: this program always
+        disables it for a static address, and the DHCP server can give the
+        same address and the same gateway again.
 
         :param old_addresses: The addresses that were set before.
         :param old_gateways: The gateways that were set before.

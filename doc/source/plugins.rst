@@ -46,6 +46,43 @@ installation:
 
 This also sets the user password and executes the scripts again.
 
+.. _execution_status:
+
+Other programs can read the result of the last execution from a JSON file. The
+folder has to exist:
+
+.. code-block:: ini
+
+    [DEFAULT]
+    status_file = C:\Program Files\Cloudbase Solutions\Cloudbase-Init\log\status.json
+
+==================  ===========================================================
+Key                 Value
+==================  ===========================================================
+`status`            `running`, `restarting` (a plugin asked for a restart),
+                    `done` or `error`
+`version`           The version of this program
+`start`, `finish`   UTC times in ISO 8601 format, `finish` is `null` until the
+                    end
+`metadata_service`  The name of the metadata service, or `null`
+`reboot_required`   `true` if a plugin asked for a restart
+`errors`            The plugins that failed, with the type of the exception.
+                    The details are only in the log, because they can contain
+                    metadata
+==================  ===========================================================
+
+The same as text, with the path of the installation:
+
+.. code-block:: none
+
+    cloudbase-init.exe --config-file "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf" --status
+
+The exit code is 1 if the status is `error`, and 0 for every other status, also
+for `not started` if there is no file yet. After a restart of the system the
+file has the result of the previous execution until the service starts, so
+compare `start`. An exit code of a script in the user data or in the local
+scripts folder is only in the log, it is not an error of a plugin.
+
 Just before the **MAIN** stage, the metadata service can report to the
 cloud service that the provision started. After the **MAIN** stage ended,
 the metadata service can report to the cloud service that the provisioning completed
@@ -249,6 +286,8 @@ The basic setting is based on IPv4 addresses, but it supports IPv6 addresses
 too if they are enabled and exposed to the metadata.
 The purpose of this plugin is to configure network adapters, for which the
 DHCP server is disabled, to have internet access and static IPs.
+By default, DHCP entries of the metadata are not applied, see
+`network_apply_dhcp` below.
 
 Metadata without MAC addresses, with names like `eth0` and `eth1`, is matched
 by the position of the adapter. By default this is the position in the list of
@@ -303,6 +342,60 @@ After the option is enabled, Cloudbase-Init has to run once before the network
 configuration changes. If the option is disabled later, all the plugins can be
 executed again. With `once`, a change that is reverted later is not applied on Proxmox VE,
 because the plugins were already executed for that instance id.
+
+The metadata can also say that an adapter gets its IPv4 or IPv6 configuration
+from a DHCP server or, for IPv6, from the router. To apply these entries, set:
+
+::
+
+    network_apply_dhcp = true
+
+They are read from the config drive (the `interfaces` file and the OpenStack
+`network_data.json`) and from NoCloud. For each IP version with such an entry:
+
+    * On the first boot of an instance, static addresses, the default gateway
+      and the DNS servers of the image are removed and DHCP is enabled.
+    * With `network_config_update = on_change`, a change from a static address
+      to DHCP is applied on a later boot too. Only the address and gateway that
+      this plugin set are removed. If the adapter has another static address,
+      that was added by the user, this IP version is not changed, because
+      Windows can remove it when DHCP is enabled. A warning is written to the
+      log at every boot. After the address is removed, the next boot applies
+      the change.
+    * If no DHCP server answers, the adapter stays on DHCP and the old address
+      is not set again: it can already belong to another machine. Windows keeps
+      asking for an address. The removed address is in the log. To go back,
+      set a static address in the metadata and restart.
+    * DNS servers next to the DHCP entry are set. Without them, the servers of
+      DHCP are used.
+    * IPv6 router discovery is enabled if it was disabled.
+    * An IP version without any entry in the metadata is not changed. If there
+      is a static address and a DHCP entry for the same IP version, the static
+      one is used.
+    * NIC teams and VLANs are not changed.
+
+If this option is enabled on an instance that is already configured, a DHCP
+entry that was ignored until then is the starting point and nothing is changed.
+If the metadata changed from a static address to DHCP before, the change is
+applied.
+
+An image can have a static address for an IP version that the metadata does not
+have at all, for example a guest that only gets IPv6. To remove the static
+addresses, the default gateway and the DNS servers of that IP version, set:
+
+::
+
+    network_remove_missing_ip_version = true
+
+This happens only on the first boot of an instance, and only for an adapter
+that is in the metadata with the other IP version. DHCP is not enabled or
+disabled. An IPv6 gateway with a link-local address is kept, because Windows
+does not show if it came from the router.
+
+With `network_config_update = once`, every new instance id is a first boot. On
+Proxmox VE this is every change on the Cloud-Init tab, so an address that was
+added by the user is removed then. Use both options together with `on_change`:
+a new instance id on the same machine is then handled like a later boot.
 
 Notes:
 
