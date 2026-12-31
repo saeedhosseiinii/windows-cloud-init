@@ -10,7 +10,7 @@ It was designed to initialize and configure guest operating systems under
 `CloudStack <https://cloudstack.apache.org/>`_,
 `MAAS <https://maas.io/>`_ and many others.
 Under `Cloudbase <http://www.cloudbase.it/cloud-init-windows/>`_ page,
-stable and beta installers can be found and the service itself is very easy to
+installers can be found and the service itself is very easy to
 configure through configuration files. It can also customize instances based
 on user input like local scripts and data.
 
@@ -34,15 +34,11 @@ used on instances running on Hyper-V, KVM, Xen, ESXi etc.
 Binaries
 --------
 
-Stable installers:
+The installer of this modified version is on the releases page of its
+repository. The installers of the original Cloudbase-Init are:
 
 * https://www.cloudbase.it/downloads/CloudbaseInitSetup_Stable_x64.msi
 * https://www.cloudbase.it/downloads/CloudbaseInitSetup_Stable_x86.msi
-
-Beta installers:
-
-* https://www.cloudbase.it/downloads/CloudbaseInitSetup_x64.msi
-* https://www.cloudbase.it/downloads/CloudbaseInitSetup_x86.msi
 
 Use a x64 installer on 64 bit versions of Windows and the x86 one
 exclusively on 32 bit versions.

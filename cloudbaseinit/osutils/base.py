@@ -79,6 +79,12 @@ class BaseOSUtils(object):
     def set_user_password(self, username, password, password_expires=False):
         raise NotImplementedError()
 
+    def is_user_disabled(self, username):
+        raise NotImplementedError()
+
+    def enable_user(self, username):
+        raise NotImplementedError()
+
     def add_user_to_local_group(self, username, groupname):
         raise NotImplementedError()
 
@@ -156,6 +162,10 @@ class BaseOSUtils(object):
 
     def get_machine_uuid(self):
         """Get the UUID of the (virtual) hardware, None if it has none."""
+
+    def is_setup_in_progress(self):
+        """True while the setup of the operating system is running."""
+        return False
 
     def wait_for_boot_completion(self):
         pass

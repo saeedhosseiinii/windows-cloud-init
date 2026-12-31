@@ -131,6 +131,16 @@ class GlobalOptions(conf_base.Options):
                 'rename_admin_user', default=False,
                 help='Renames the builtin admin user instead of creating a '
                      'new user'),
+            cfg.BoolOpt(
+                'enable_user_if_disabled', default=False,
+                help='Enables the user if its account is disabled and the '
+                     'metadata provides a password or public keys. The '
+                     'password is always set first. If only public keys are '
+                     'provided, the user gets a random password. '
+                     'False: the state of the account is not changed. An '
+                     'enabled account stays enabled, a disabled one stays '
+                     'disabled. This program never disables an account '
+                     'because of this option'),
             cfg.StrOpt(
                 'heat_config_dir', default='C:\\cfn',
                 help='The directory where the Heat configuration files must '

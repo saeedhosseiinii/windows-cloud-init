@@ -85,7 +85,9 @@ provided. The clock service and the size of the volumes do not depend on the
 metadata, use `ntp_enable_service` and the list of plugins for them.
 
 Do not enable it for images with a well-known password: every instance would
-keep it.
+keep it. On Windows Server 2022 and 2025, Sysprep removes the password of the
+user `Administrator`. If no password is provided there, it stays empty and
+must be changed at the first logon.
 
 Configuring selected plugins
 ----------------------------
@@ -121,6 +123,13 @@ data are not used for this, there the user data plugin sets the name as before.
 In "cloudbase-init-unattend.conf" this sets the name during the Sysprep phase,
 so the user data plugin does not have to restart Windows for it.
 
+If the metadata and the user data have different host names, the name of the user
+data wins. The name of the metadata is set first, so this takes one more restart.
+
+Windows 11 gives itself a random name at the end of its setup. A name that was
+set during the Sysprep phase is set again after that, which takes one more
+restart.
+
 Config options:
 
     * netbios_host_name_compatibility (bool: True)
@@ -147,12 +156,34 @@ to 20 and can be customized using the `user_password_length` configuration optio
 If `rename_admin_user` is set to `True`, the user `Administrator` is renamed
 to the `username` config value or to the metadata service provided value.
 
+An existing user can be disabled. For example, Sysprep disables the user
+`Administrator` on Windows 11. Then nobody can log on, although the password is
+set. `enable_user_if_disabled` controls what happens with this user:
+
+* *false*: the state of the account is not changed. An enabled account stays
+  enabled, a disabled one stays disabled. This program never disables an account
+  because of this option.
+* *true*: a disabled account is enabled if the metadata provides a password or
+  public keys. The password is set first. If it is refused, the account stays
+  disabled. If there are only public keys, a random password is set, also with
+  `change_only_provided_settings`, because the old one could be empty or known to
+  others. Without a password and public keys the account stays disabled.
+
+Only the user of this plugin is enabled, never another one. The plugin runs on
+every new instance, so an account that was disabled by hand is enabled again if
+the instance gets a new password.
+
+If the option is *false*, the user is disabled and the metadata has public keys,
+the plugin for the public keys fails at every boot with an error in the log,
+because a disabled user has no profile. The other plugins still run.
+
 Config options:
 
     * username (string: "Admin")
     * groups (list of strings: ["Administrators"])
     * user_password_length (int: 20)
     * rename_admin_user (bool: false)
+    * enable_user_if_disabled (bool: False)
 
 Notes:
 
@@ -292,7 +323,8 @@ If the user is a member of the local Administrators group, the keys are also
 added to *%ProgramData%\\ssh\\administrators_authorized_keys*, which is the file that
 the default configuration of the Windows OpenSSH server uses for all the
 administrators. The keys that are already in this file are kept, and any
-of them can be used to log on as any member of the group.
+of them can be used to log on as any member of the group. A key that is not in
+the metadata any more has to be removed from this file by hand.
 
 Config options:
 

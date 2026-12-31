@@ -232,3 +232,158 @@ class CreateUserPluginTests(unittest.TestCase):
             self.assertEqual(
                 changed, self._create_user._is_password_provided(mock_service))
             mock_service.get_admin_password.assert_not_called()
+
+    @testutils.ConfPatcher('groups', [])
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    def _test_enable_user(self, mock_get_os_utils, expected_calls,
+                          enabled_option=True, disabled=True, password=None,
+                          public_keys=None, can_update_password=False,
+                          rename_admin_user=False, admin_name="Administrator",
+                          only_provided=False, inject=True,
+                          set_password_error=None, enable_error=None):
+        """Checks the changes of the user, in their order.
+
+        The random password is "random", "logon" is the logon session.
+        """
+        calls = []
+
+        def set_user_password(user_name, new_password):
+            if new_password == set_password_error:
+                raise Exception("password refused")
+            calls.append(("password", user_name, new_password))
+
+        def enable_user(user_name):
+            if enable_error:
+                raise Exception("not enabled")
+            calls.append(("enable", user_name))
+
+        osutils = mock_get_os_utils.return_value
+        osutils.generate_random_password.return_value = "random"
+        osutils.user_exists.return_value = True
+        osutils.enum_users.return_value = [admin_name, "Other"]
+        osutils.is_builtin_admin.side_effect = lambda u: u == admin_name
+        osutils.is_user_disabled.return_value = disabled
+        osutils.set_user_password.side_effect = set_user_password
+        osutils.enable_user.side_effect = enable_user
+        osutils.rename_user.side_effect = (
+            lambda old, new: calls.append(("rename", old, new)))
+        service = mock.Mock(can_update_password=can_update_password)
+        service.get_admin_username.return_value = "Admin"
+        service.get_admin_password.return_value = password
+        service.is_password_changed.return_value = bool(password)
+        service.get_public_keys.return_value = public_keys
+
+        with testutils.ConfPatcher('enable_user_if_disabled',
+                                   enabled_option), \
+                testutils.ConfPatcher('change_only_provided_settings',
+                                      only_provided), \
+                testutils.ConfPatcher('inject_user_password', inject), \
+                testutils.ConfPatcher('rename_admin_user',
+                                      rename_admin_user), \
+                testutils.LogSnatcher("cloudbaseinit.plugins.common."
+                                      "createuser") as snatcher, \
+                mock.patch.object(
+                    self._create_user, 'post_create_user',
+                    side_effect=lambda user_name, new_password, _:
+                    calls.append(("logon", user_name, new_password))):
+            response = self._create_user.execute(service, {})
+
+        self.assertEqual((base.PLUGIN_EXECUTION_DONE, False), response)
+        self.assertEqual(expected_calls, calls)
+        if not enabled_option:
+            osutils.is_user_disabled.assert_not_called()
+        if can_update_password:
+            service.get_admin_password.assert_not_called()
+        for line in snatcher.output:
+            self.assertNotIn("Passw0rd", line)
+        return snatcher.output
+
+    def test_enable_user_if_disabled_default(self):
+        self.assertFalse(CONF.enable_user_if_disabled)
+
+    def test_enable_user_if_disabled_off(self):
+        self._test_enable_user(
+            enabled_option=False, password="Passw0rd",
+            expected_calls=[("password", "Admin", "random"),
+                            ("logon", "Admin", "random")])
+
+    def test_enable_user_if_disabled_password(self):
+        for only_provided in (True, False):
+            output = self._test_enable_user(
+                password="Passw0rd", only_provided=only_provided,
+                expected_calls=[("password", "Admin", "random"),
+                                ("password", "Admin", "Passw0rd"),
+                                ("enable", "Admin"),
+                                ("logon", "Admin", "Passw0rd")])
+            self.assertIn('The user "Admin" was disabled, it is enabled now',
+                          output)
+
+    def test_enable_user_if_disabled_password_not_consumed(self):
+        self._test_enable_user(
+            password="Passw0rd", can_update_password=True,
+            expected_calls=[("password", "Admin", "random"),
+                            ("password", "Admin", "random"),
+                            ("enable", "Admin"),
+                            ("logon", "Admin", "random")])
+
+    def test_enable_user_if_disabled_public_keys(self):
+        # The old password is replaced, also if it would be kept otherwise
+        self._test_enable_user(
+            public_keys=["key"], only_provided=True,
+            expected_calls=[("password", "Admin", "random"),
+                            ("enable", "Admin"),
+                            ("logon", "Admin", "random")])
+
+    def test_enable_user_if_disabled_password_not_injected(self):
+        self._test_enable_user(
+            password="Passw0rd", inject=False,
+            expected_calls=[("password", "Admin", "random"),
+                            ("logon", "Admin", "random")])
+
+    def test_enable_user_if_disabled_nothing_provided(self):
+        output = self._test_enable_user(only_provided=True, expected_calls=[])
+        self.assertTrue(any("It is not enabled" in line for line in output))
+        self._test_enable_user(
+            only_provided=False,
+            expected_calls=[("password", "Admin", "random"),
+                            ("logon", "Admin", "random")])
+
+    def test_enable_user_if_disabled_already_enabled(self):
+        self._test_enable_user(
+            password="Passw0rd", disabled=False,
+            expected_calls=[("password", "Admin", "random"),
+                            ("logon", "Admin", "random")])
+        self._test_enable_user(
+            public_keys=["key"], disabled=False, only_provided=True,
+            expected_calls=[])
+
+    def test_enable_user_if_disabled_password_refused(self):
+        output = self._test_enable_user(
+            password="Passw0rd", set_password_error="Passw0rd",
+            expected_calls=[("password", "Admin", "random"),
+                            ("logon", "Admin", "random")])
+        self.assertTrue(any(line.startswith('Cannot enable the user "Admin"')
+                            for line in output))
+
+    def test_enable_user_if_disabled_enable_fails(self):
+        output = self._test_enable_user(
+            public_keys=["key"], only_provided=True, enable_error=True,
+            expected_calls=[("password", "Admin", "random")])
+        self.assertTrue(any(line.startswith('Cannot enable the user "Admin"')
+                            for line in output))
+
+    def test_enable_user_if_disabled_renamed_admin(self):
+        self._test_enable_user(
+            password="Passw0rd", rename_admin_user=True,
+            expected_calls=[("rename", "Administrator", "Admin"),
+                            ("password", "Admin", "random"),
+                            ("password", "Admin", "Passw0rd"),
+                            ("enable", "Admin"),
+                            ("logon", "Admin", "Passw0rd")])
+
+    def test_enable_user_if_disabled_admin_has_the_name(self):
+        self._test_enable_user(
+            password="Passw0rd", rename_admin_user=True, admin_name="Admin",
+            expected_calls=[("password", "Admin", "Passw0rd"),
+                            ("enable", "Admin"),
+                            ("logon", "Admin", "Passw0rd")])

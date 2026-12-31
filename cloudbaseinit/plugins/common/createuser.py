@@ -61,6 +61,36 @@ class BaseCreateUserPlugin(base.BasePlugin, metaclass=abc.ABCMeta):
             return service.is_password_changed()
         return bool(service.get_admin_password())
 
+    def _enable_user(self, service, user_name, password, osutils):
+        """Enable a disabled user if a password or public keys are provided.
+
+        Returns the password that was set, None if nothing was enabled.
+        """
+        try:
+            if not osutils.is_user_disabled(user_name):
+                return None
+            password_provided = self._is_password_provided(service)
+            if not password_provided and not service.get_public_keys():
+                LOG.info('The user "%s" is disabled. It is not enabled, '
+                         'because no password or public keys are provided',
+                         user_name)
+                return None
+
+            # The old password can be empty or known to others, so a new one
+            # is set before the user is enabled. It is the provided one, so
+            # that a refused password leaves the user disabled, or a random
+            # one, which SetUserPasswordPlugin can replace.
+            if password_provided and not service.can_update_password:
+                password = service.get_admin_password()
+            osutils.set_user_password(user_name, password)
+            osutils.enable_user(user_name)
+        except Exception:
+            LOG.exception('Cannot enable the user "%s"', user_name)
+            return None
+
+        LOG.info('The user "%s" was disabled, it is enabled now', user_name)
+        return password
+
     def execute(self, service, shared_data):
         user_name = service.get_admin_username() or CONF.username
         shared_data[constants.SHARED_DATA_USERNAME] = user_name
@@ -107,6 +137,13 @@ class BaseCreateUserPlugin(base.BasePlugin, metaclass=abc.ABCMeta):
 
             # TODO(alexpilotti): encrypt with DPAPI
             shared_data[constants.SHARED_DATA_PASSWORD] = password
+
+        if CONF.enable_user_if_disabled:
+            new_password = self._enable_user(
+                service, user_name, password, osutils)
+            if new_password:
+                password = new_password
+                keep_password = False
 
         if not keep_password:
             self.post_create_user(user_name, password, osutils)

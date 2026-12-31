@@ -596,6 +596,23 @@ class WindowsUtils(base.BaseOSUtils):
             raise exception.CloudbaseInitException(
                 "Set user password failed: %s" % ex.args[2])
 
+    def is_user_disabled(self, username):
+        flags = self._get_user_info(username, 1)["flags"]
+        return bool(flags & win32netcon.UF_ACCOUNTDISABLE)
+
+    def enable_user(self, username):
+        """Enable the given user without changing anything else of it."""
+        flags = self._get_user_info(username, 1)["flags"]
+        user_info = {"flags": flags & ~win32netcon.UF_ACCOUNTDISABLE}
+
+        try:
+            # Level 1008 has only the flags, so the expiration of the account
+            # and the password stay
+            win32net.NetUserSetInfo(None, username, 1008, user_info)
+        except win32net.error as ex:
+            raise exception.CloudbaseInitException(
+                "Enabling user failed: %s" % ex.args[2])
+
     def change_password_next_logon(self, username):
         """Force the given user to change the password at next logon."""
         user_info = self._get_user_info(username, 4)
@@ -1458,6 +1475,11 @@ class WindowsUtils(base.BaseOSUtils):
             # Some firmwares have a placeholder with only zeros or only ones
             if machine_uuid.replace("-", "").strip("0").strip("F"):
                 return machine_uuid
+
+    def is_setup_in_progress(self):
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, "SYSTEM\\Setup", 0,
+                            winreg.KEY_READ) as key:
+            return winreg.QueryValueEx(key, "SystemSetupInProgress")[0] == 1
 
     def wait_for_boot_completion(self):
         try:
