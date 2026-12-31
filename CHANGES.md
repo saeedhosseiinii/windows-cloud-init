@@ -229,6 +229,10 @@ Thanks to their authors.
 - The config drive of Proxmox VE (`configdrive2`) has the DNS servers of a Windows guest only next to a
   static address. With DHCP for all IP versions they are not on the drive. `citype: nocloud` has them.
 - DHCP entries are read from the config drive and from NoCloud, not from MaaS and OpenNebula.
+- With automatic IPv6, the DNS server of the router can be missing after a change from a static address.
+  It is there after one more restart.
+- After the first boot with a static IPv6 address and no IPv6 gateway, the default route of the router is
+  missing until its next advertisement. This can take some minutes.
 - A static IPv6 gateway of the image with a link-local address, for example `fe80::1`, is not removed by
   the two options, because Windows does not show if it came from the router.
 - `san_policy` does not bring a disk online that is already offline.
