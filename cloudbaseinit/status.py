@@ -20,6 +20,7 @@ from oslo_log import log as oslo_logging
 
 from cloudbaseinit import conf as cloudbaseinit_conf
 from cloudbaseinit import exception
+from cloudbaseinit.utils import retry_decorator
 from cloudbaseinit import version
 
 CONF = cloudbaseinit_conf.CONF
@@ -70,6 +71,13 @@ class ExecutionStatus(object):
             reboot_required=bool(reboot_required), finish=_get_time())
         self._write()
 
+    @staticmethod
+    @retry_decorator.retry_decorator(
+        max_retry_count=3, exceptions=PermissionError)
+    def _replace(source, target):
+        # Windows refuses it while another program reads the file
+        os.replace(source, target)
+
     def _write(self):
         if not CONF.status_file:
             return
@@ -78,7 +86,7 @@ class ExecutionStatus(object):
         try:
             with open(temp_path, "w", encoding="utf-8") as stream:
                 json.dump(self._data, stream, indent=4)
-            os.replace(temp_path, CONF.status_file)
+            self._replace(temp_path, CONF.status_file)
         except OSError as ex:
             LOG.warning("Cannot write the status file: %s", ex)
 

@@ -95,6 +95,30 @@ class TestStatus(unittest.TestCase):
         plugin.execute.side_effect = lambda *_: result
         return plugin
 
+    @mock.patch("time.sleep")
+    def test_file_is_read_by_another_program(self, mock_sleep):
+        replace = os.replace
+        results = iter([None, None, PermissionError, None])
+
+        def _replace(*args):
+            result = next(results)
+            if result:
+                raise result
+            replace(*args)
+
+        with mock.patch("os.replace", side_effect=_replace):
+            self._configure_host(self._get_plugin())
+        self.assertEqual("done", self._read()["status"])
+        mock_sleep.assert_called_once_with(1)
+
+    @mock.patch("time.sleep")
+    def test_file_stays_locked(self, _):
+        execution = status.ExecutionStatus()
+        with mock.patch("os.replace", side_effect=PermissionError):
+            with testutils.LogSnatcher("cloudbaseinit.status") as snatcher:
+                execution.start()
+        self.assertIn("Cannot write the status file", snatcher.output[-1])
+
     def test_done(self):
         during, = self._configure_host(self._get_plugin())
         self.assertEqual("running", during["status"])
