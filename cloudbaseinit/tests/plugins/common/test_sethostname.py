@@ -11,6 +11,8 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
+#
+#    Modified by the windows-cloud-init contributors.
 
 import unittest
 import unittest.mock as mock
@@ -58,3 +60,63 @@ class SetHostNamePluginPluginTests(unittest.TestCase):
 
     def test_execute_no_hostname(self):
         self._test_execute(hostname_exists=False)
+
+    @mock.patch('cloudbaseinit.osutils.factory.get_os_utils')
+    @mock.patch('cloudbaseinit.utils.hostname.set_hostname')
+    def _test_user_data(self, user_data, expected_host_name,
+                        mock_set_hostname, mock_get_os_utils):
+        mock_service = mock.Mock()
+        mock_service.get_host_name.return_value = None
+        if isinstance(user_data, Exception):
+            mock_service.get_decoded_user_data.side_effect = user_data
+        else:
+            mock_service.get_decoded_user_data.return_value = user_data
+        mock_set_hostname.return_value = (expected_host_name, True)
+
+        response = self._sethostname_plugin.execute(mock_service, {})
+
+        if expected_host_name:
+            mock_set_hostname.assert_called_once_with(
+                mock_get_os_utils.return_value, expected_host_name)
+        else:
+            mock_set_hostname.assert_not_called()
+        self.assertEqual(
+            (base.PLUGIN_EXECUTION_DONE, bool(expected_host_name)), response)
+
+    def test_user_data_not_used_by_default(self):
+        self._test_user_data(b'#cloud-config\nhostname: server1\n', None)
+
+    @testutils.ConfPatcher('host_name_from_user_data', True)
+    def test_user_data(self):
+        for user_data, expected_host_name in (
+                (b'#cloud-config\nhostname: server1\nusers:\n  - default\n',
+                 'server1'),
+                (b'#cloud-config\nhostname: "server1.example.org"\n',
+                 'server1.example.org'),
+                (b'#cloud-config\nfqdn: server1.example.org\n', None),
+                (b'#cloud-config\nhostname: 123\n', None),
+                (b'#cloud-config\nhostname: ""\n', None),
+                (b'#cloud-config\nhostname: "{{ v1.name }}"\n', None),
+                (b'#cloud-config\nhostname: {{ v1.name }}\n', None),
+                (b'#cloud-config\nhostname: a\nset_hostname: b\n', None),
+                (b'#cloud-config\n- hostname\n', None),
+                (b'#cloud-config\n', None),
+                (b'#cloud-config\nhostname: [\n', None),
+                (b'## template: jinja\n#cloud-config\nhostname: a\n', None),
+                (b'Content-Type: multipart/mixed; boundary="B"\n\n--B\n'
+                 b'Content-Type: text/cloud-config\n\n#cloud-config\n'
+                 b'hostname: a\n--B--\n', None),
+                (b'#ps1\nhostname: a\n', None),
+                (b'', None),
+                (None, None),
+                (OSError(), None)):
+            with self.subTest(user_data=user_data):
+                self._test_user_data(user_data, expected_host_name)
+
+    @testutils.ConfPatcher('host_name_from_user_data', True)
+    def test_user_data_not_executed(self):
+        for option, value in (('process_userdata', False),
+                              ('cloud_config_plugins', ['users'])):
+            with testutils.ConfPatcher(option, value):
+                self._test_user_data(
+                    b'#cloud-config\nhostname: server1\n', None)

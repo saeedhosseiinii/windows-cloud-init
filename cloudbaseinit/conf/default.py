@@ -62,6 +62,12 @@ class GlobalOptions(conf_base.Options):
                 'netbios_host_name_compatibility', default=True,
                 help='Truncates the hostname to 15 characters for Netbios '
                      'compatibility'),
+            cfg.BoolOpt(
+                'host_name_from_user_data', default=False,
+                help='The host name plugin takes the "hostname" of a '
+                     'cloud-config in the user data if the metadata has no '
+                     'host name, so that it is set before the user data is '
+                     'executed.'),
             cfg.StrOpt(
                 'logging_serial_port_settings', default=None,
                 help='Serial port logging settings. Format: '

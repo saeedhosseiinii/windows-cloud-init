@@ -4,7 +4,8 @@
 # section of the cloudbase-init.conf file that the installer created, and
 # replace the lines with the same name. All the paths of the installer stay.
 # The [nocloud] section goes to the end of the file. Use the same
-# metadata_services and [nocloud] section in cloudbase-init-unattend.conf.
+# metadata_services, host_name_from_user_data and [nocloud] section in
+# cloudbase-init-unattend.conf.
 
 [DEFAULT]
 
@@ -30,6 +31,11 @@ network_config_update = on_change
 # on. Windows can give the names of its adapters in another order, so use the
 # place of the virtual hardware, which Proxmox VE keeps in the order of netN.
 network_adapter_order = pci_location
+
+# "configdrive2" has the host name only in the user data. With this line it is
+# set before the user data is executed. In cloudbase-init-unattend.conf it is
+# set during the Windows setup after Sysprep, which saves one restart.
+host_name_from_user_data = true
 
 # Do not change what is not filled in on the Cloud-Init tab: the password is
 # kept if there is none, and WinRM is not configured. Remove this line if the
