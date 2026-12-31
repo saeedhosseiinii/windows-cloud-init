@@ -217,6 +217,8 @@ class GlobalOptions(conf_base.Options):
                     '.WindowsLicensingPlugin',
                     'cloudbaseinit.plugins.common.sshpublickeys'
                     '.SetUserSSHPublicKeysPlugin',
+                    'cloudbaseinit.plugins.windows.sanpolicy'
+                    '.SANPolicyPlugin',
                     'cloudbaseinit.plugins.windows.extendvolumes'
                     '.ExtendVolumesPlugin',
                     'cloudbaseinit.plugins.common.userdata.UserDataPlugin',

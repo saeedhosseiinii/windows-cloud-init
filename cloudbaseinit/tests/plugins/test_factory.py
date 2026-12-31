@@ -39,6 +39,7 @@ STAGE = {
         'cloudbaseinit.plugins.windows.licensing.WindowsLicensingPlugin',
         'cloudbaseinit.plugins.common.sshpublickeys.'
         'SetUserSSHPublicKeysPlugin',
+        'cloudbaseinit.plugins.windows.sanpolicy.SANPolicyPlugin',
         'cloudbaseinit.plugins.windows.extendvolumes.ExtendVolumesPlugin',
         'cloudbaseinit.plugins.common.userdata.UserDataPlugin',
         'cloudbaseinit.plugins.common.setuserpassword.'
@@ -78,6 +79,10 @@ class TestPluginFactory(unittest.TestCase):
 
     def test_load_plugins(self):
         self._test_load_plugins()
+
+    def test_default_plugins(self):
+        self.assertEqual(sorted(itertools.chain(*STAGE.values())),
+                         sorted(CONF.plugins))
 
     def test_load_plugins_main(self):
         self._test_load_plugins(stage=base.PLUGIN_STAGE_MAIN)
