@@ -413,14 +413,18 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             if nameserver not in adapter_config["dns"]:
                 adapter_config["dns"].append(nameserver)
 
-    def _get_config(self, service):
+    def _get_config(self, service, include_dhcp=None):
         """Get the configuration of every adapter in the metadata.
 
         The keys are the MAC addresses, or the names of the adapters without
         a MAC address in the metadata. Return None if the metadata has links
         that can not be updated.
+
+        :param include_dhcp: Include the DHCP entries of the metadata, by
+                             default only if they are applied.
         """
-        include_dhcp = CONF.network_apply_dhcp
+        if include_dhcp is None:
+            include_dhcp = CONF.network_apply_dhcp
         config = {}
         details = service.get_network_details_v2()
         if details:
@@ -672,7 +676,10 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         return False
 
     def _apply_first_boot_options(self, osutils, config):
-        """Replace the static configuration of the image with DHCP."""
+        """Remove the configuration of the image that is not in the metadata.
+
+        :param config: The configuration with the DHCP entries.
+        """
         for adapter, adapter_config in config.items():
             name = self._find_adapter_name(osutils, adapter)
             if not name:
@@ -689,6 +696,13 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                     osutils.remove_manual_network_config(name, ip_version)
                     osutils.enable_dhcp(name, ip_version)
                     has_dhcp = True
+                elif (not family_config and
+                        CONF.network_remove_missing_ip_version):
+                    LOG.info('Removing the static IPv%(ip_version)s '
+                             'configuration of network adapter "%(name)s", '
+                             'it is not in the metadata',
+                             {"ip_version": ip_version, "name": name})
+                    osutils.remove_manual_network_config(name, ip_version)
                 else:
                     continue
                 if not _get_nameservers(adapter_config["dns"], ip_version):
@@ -697,8 +711,10 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 osutils.set_dns_nameservers(name, adapter_config["dns"])
 
     def execute(self, service, shared_data):
+        has_first_boot_options = (CONF.network_apply_dhcp or
+                                  CONF.network_remove_missing_ip_version)
         instance_id = shared_data.get(plugin_constant.SHARED_DATA_INSTANCE_ID)
-        if (CONF.network_apply_dhcp and self.is_update_enabled() and
+        if (has_first_boot_options and self.is_update_enabled() and
                 instance_id and
                 osutils_factory.get_os_utils().get_config_value(
                     APPLIED_CONFIG_NAME, instance_id)):
@@ -710,9 +726,9 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                         self.update(service, shared_data))
 
         result = self._execute(service)
-        if (CONF.network_apply_dhcp and shared_data.get(
+        if (has_first_boot_options and shared_data.get(
                 plugin_constant.SHARED_DATA_FIRST_EXECUTION)):
-            config = self._get_config(service)
+            config = self._get_config(service, include_dhcp=True)
             if config:
                 self._apply_first_boot_options(
                     osutils_factory.get_os_utils(), config)

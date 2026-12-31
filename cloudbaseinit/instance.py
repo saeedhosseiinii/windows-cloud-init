@@ -103,11 +103,11 @@ def get_instance_id(osutils, service):
         # The id is not always new, a metadata change can also be reverted
         LOG.info("New instance: %s", metadata_id)
         network_config = None
-        if (CONF.network_apply_dhcp and
+        if ((CONF.network_apply_dhcp or
+                CONF.network_remove_missing_ip_version) and
                 saved_instance.get("machine_uuid") == machine_uuid):
-            # A static address is only replaced without a check on the first
-            # boot of a machine. Later, only what this program configured
-            # can be changed
+            # These options are only for the first boot of a machine. Later,
+            # only what this program configured can be changed
             network_config = osutils.get_config_value(
                 networkconfig.APPLIED_CONFIG_NAME,
                 saved_instance["instance_id"])

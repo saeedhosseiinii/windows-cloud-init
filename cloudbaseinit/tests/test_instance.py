@@ -149,6 +149,7 @@ class TestInstance(unittest.TestCase):
         for option, machine_uuid, expected in (
                 (None, "UUID1", None),
                 ("network_apply_dhcp", "UUID1", "fake state"),
+                ("network_remove_missing_ip_version", "UUID1", "fake state"),
                 ("network_apply_dhcp", "UUID2", None)):
             with self.subTest(option=option, machine_uuid=machine_uuid):
                 self._osutils.config = {}

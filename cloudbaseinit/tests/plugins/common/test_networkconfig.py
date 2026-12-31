@@ -917,6 +917,7 @@ class TestNetworkAdapterOrder(unittest.TestCase):
         return snatcher.output
 
     @testutils.ConfPatcher("network_apply_dhcp", True)
+    @testutils.ConfPatcher("network_remove_missing_ip_version", True)
     def test_dhcp_and_static_address(self):
         output = self._execute_v2(
             [("Ethernet", network_model.LINK_TYPE_PHYSICAL, self.NET1[1])],
@@ -924,10 +925,12 @@ class TestNetworkAdapterOrder(unittest.TestCase):
             [network_model.Network("Ethernet", "10.0.0.2/24", [], [])])
         self._osutils.enable_dhcp.assert_not_called()
         self._osutils.set_dns_nameservers.assert_not_called()
-        self._osutils.remove_manual_network_config.assert_not_called()
+        self._osutils.remove_manual_network_config.assert_called_once_with(
+            "Ethernet", 6)
         self.assertTrue(any("Ignoring DHCP" in line for line in output))
 
     @testutils.ConfPatcher("network_apply_dhcp", True)
+    @testutils.ConfPatcher("network_remove_missing_ip_version", True)
     def test_dhcp_with_team(self):
         self._execute_v2(
             [("Ethernet", network_model.LINK_TYPE_PHYSICAL, self.NET1[1]),

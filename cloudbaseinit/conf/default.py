@@ -269,6 +269,14 @@ class GlobalOptions(conf_base.Options):
                      'boot too. Without an answer of a DHCP server the '
                      'adapter stays on DHCP. An IP version without an entry '
                      'in the metadata is not changed'),
+            cfg.BoolOpt(
+                'network_remove_missing_ip_version', default=False,
+                help='On the first boot of an instance, removes the static '
+                     'addresses, the default gateway and the DNS servers of '
+                     'the image for an IP version that the metadata does not '
+                     'have. Only adapters that are in the metadata with the '
+                     'other IP version are changed, and DHCP is not enabled '
+                     'or disabled'),
             cfg.StrOpt(
                 'network_adapter_order',
                 default=constant.NETWORK_ADAPTER_ORDER_NAME,

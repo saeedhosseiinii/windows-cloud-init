@@ -528,6 +528,60 @@ class TestFirstBoot(DHCPTestCase):
                 self._assert_network(*network)
 
 
+class TestRemoveMissingIPVersion(DHCPTestCase):
+
+    OPTIONS = {"network_remove_missing_ip_version": True}
+    REMOVED = (False, [], [], [])
+    ON_STATIC6 = (False, ["2001:db8::10/64"], ["2001:db8::1"],
+                  ["2001:db8::53"])
+
+    def test_first_boot(self):
+        self._set_image()
+        self._boot(ONLY_STATIC6)
+        self._assert_network(self.REMOVED, self.ON_STATIC6)
+
+    def test_ipv6(self):
+        # A link-local gateway can be the one of a router
+        self._windows.set_static(6, ["2001:db8:9::9/64"], "2001:db8:9::1")
+        self._windows._add_route(23, "::/0", "fe80::1", MANUAL)
+        self._boot(STATIC)
+        self._assert_network(ON_STATIC, (False, [], ["fe80::1"], []))
+        self.assertIn("fe80::5", [address.IPAddress for address in
+                                  self._windows.addresses])
+
+    def test_dhcp_is_not_changed(self):
+        self._boot(ONLY_STATIC6)
+        self._assert_network(ON_DHCP, self.ON_STATIC6)
+
+    def test_dhcp_entry_is_not_missing(self):
+        self._set_image()
+        self._boot(ONLY_STATIC6 + "iface eth0 inet dhcp\n")
+        self.assertEqual(IMAGE, self._windows.show(4))
+
+    def test_nameserver_in_metadata_is_kept(self):
+        self._set_image()
+        self._boot(ONLY_STATIC6.replace("2001:db8::53", "192.0.2.53"))
+        self.assertEqual((False, [], [], ["192.0.2.53"]),
+                         self._windows.show(4))
+
+    def test_adapter_without_entry(self):
+        self._set_image()
+        self._boot("auto eth1\niface eth1 inet dhcp\n")
+        self._boot("auto lo\niface lo inet loopback\n", instance_id="id2")
+        self.assertEqual([], self._get_network_changes())
+
+    def test_later_boot(self):
+        self._set_option("network_config_update", "on_change")
+        self._boot(ONLY_STATIC6)
+        # The user adds IPv4 by hand
+        self._set_image()
+        self._boot(ONLY_STATIC6)
+        self._boot(ONLY_STATIC6.replace("::10", "::11"), instance_id="id2")
+        self.assertEqual(IMAGE, self._windows.show(4))
+        self._boot(ONLY_STATIC6, instance_id="id3", password="b")
+        self._assert_network(IMAGE, self.ON_STATIC6)
+
+
 class TestUpdate(DHCPTestCase):
 
     OPTIONS = {"network_apply_dhcp": True,
