@@ -109,9 +109,9 @@ def show():
     try:
         with open(CONF.status_file, encoding="utf-8") as stream:
             data = json.load(stream)
-        status = data["status"]
+        status, errors = data["status"], list(data.get("errors") or [])
     except FileNotFoundError:
-        data, status = {}, NOT_STARTED
+        data, status, errors = {}, NOT_STARTED, []
     except (OSError, ValueError, LookupError, TypeError) as ex:
         raise exception.CloudbaseInitException(
             'Cannot read the status file: %r' % ex)
@@ -120,6 +120,6 @@ def show():
     for name in ("start", "finish", "metadata_service", "reboot_required"):
         if data.get(name):
             print("%s: %s" % (name, data[name]))
-    for error in data.get("errors", []):
+    for error in errors:
         print("error: %s" % error)
     return 1 if status == ERROR else 0

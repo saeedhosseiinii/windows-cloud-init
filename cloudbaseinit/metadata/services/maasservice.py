@@ -13,8 +13,6 @@
 #    under the License.
 #
 #    Modified by the windows-cloud-init contributors.
-#
-#    Modified by the windows-cloud-init contributors.
 
 import os
 import re

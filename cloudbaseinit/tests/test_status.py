@@ -265,8 +265,15 @@ class TestStatus(unittest.TestCase):
         mock_open.assert_not_called()
         self.assertRaises(exception.CloudbaseInitException, status.show)
 
+    def test_show_without_errors(self):
+        with open(self._path, "w") as stream:
+            stream.write('{"status": "done", "errors": null}')
+        with mock.patch("builtins.print"):
+            self.assertEqual(0, status.show())
+
     def test_show_damaged_file(self):
-        for text in ("", "{", "[]", "{}", '"text"'):
+        for text in ("", "{", "[]", "{}", '"text"',
+                     '{"status": "done", "errors": 1}'):
             with open(self._path, "w") as stream:
                 stream.write(text)
             self.assertRaises(exception.CloudbaseInitException, status.show)
