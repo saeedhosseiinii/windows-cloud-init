@@ -244,6 +244,12 @@ Thanks to their authors.
   is a warning in the log. On the first boot this is not tried again. After a later change with
   `on_change` it is: every start takes 5 seconds longer until you enable the IP version or remove the entry
   from the metadata.
+- With `network_apply_dhcp` or `network_remove_missing_ip_version`, a first boot that failed for one adapter
+  or IP version is an error at every boot until it works. The others are configured. If the metadata changes
+  before that, it is a new first boot, so addresses that were added by hand are removed.
+- A power cut in the moment when `network_apply_dhcp` restarts IPv6 router discovery can leave it disabled,
+  if the metadata has a static IPv6 address on the next boot. Enable it with
+  `Set-NetIPInterface -AddressFamily IPv6 -RouterDiscovery Enabled`.
 - Without an instance id in the metadata, `network_apply_dhcp` and `network_remove_missing_ip_version`
   have no effect, because this program can not tell which boot is the first one. There is a warning in
   the log.

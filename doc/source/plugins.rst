@@ -379,10 +379,12 @@ metadata needs an instance id. For each IP version with such an entry:
     * An IP version that is disabled on the adapter is not changed. A warning is
       written to the log. A change on a later boot, with `on_change`, is applied
       after the IP version is enabled.
-    * If one adapter or IP version fails, the others are configured and the
-      plugin is executed again on the next boot. This does not remove an address
-      that the user added after the first try, unless the network metadata
-      changed.
+    * If one adapter or IP version fails on the first boot, the others are
+      configured and the plugin is executed again on the next boot. Then only
+      the rest is done. An address that the user added stays if the
+      configuration of the image was already removed for that IP version. If
+      the network metadata changed, the first boot starts again. If it has no
+      network configuration any more, the plugin fails until it is back.
     * NIC teams and VLANs are not changed.
 
 If this option is enabled on an instance that is already configured, a DHCP
