@@ -73,8 +73,8 @@ loses its write cache.
 
 ## New in 1.3.0
 
-The options are off by default. Without them the network code works as in 1.2.0, except for one point in
-"Before you upgrade".
+The options are off by default. Without them the network code works as in 1.2.0, except for two
+points in "Before you upgrade".
 
 - **DHCP from the metadata**, with `network_apply_dhcp`: also from a static address to DHCP, for IPv4 and
   IPv6 (DHCPv6 and router announcements), and with your own DNS servers next to DHCP.
@@ -92,7 +92,7 @@ The options are off by default. Without them the network code works as in 1.2.0,
 
 ## Before you upgrade
 
-These changes have an effect without any new option. The first three are new in 1.3.0:
+These changes have an effect without any new option. The first four are new in 1.3.0:
 
 - **`san_policy`** works without a change of `plugins`. If the option is already in your configuration
   and had no effect, it is applied on the first start after the upgrade.
@@ -105,6 +105,8 @@ These changes have an effect without any new option. The first three are new in 
 - **DHCP that is enabled again** with `on_change`, after a refused static address or after a change to one
   that was interrupted and then reverted, asks the DHCP server at once. In 1.2.0 this could take two
   minutes.
+- **What the user set by hand stays in more cases**, with `on_change`: the DNS servers of an IP version that
+  did not change in the metadata, and an address that was set after a refused one. 1.2.0 replaced them.
 - **HTTPS certificates of metadata services are checked now.** `https_allow_insecure` worked
   the wrong way round. With a private certificate, set `https_ca_bundle`, or
   `https_allow_insecure = true`.
@@ -271,7 +273,8 @@ Thanks to their authors.
 - `on_change` needs a valid UUID of the machine (SMBIOS). Without it, every new instance id is a first
   boot, so the two options remove addresses that were added by hand then.
 - With `on_change`, a change of the DNS servers in the metadata replaces the whole list of that IP
-  version on the adapter, also a server that was added by hand.
+  version on the adapter, also a server that was added by hand. A server that is removed from the metadata
+  and added again later is not a change, so a server that was set by hand in between stays.
 - With `on_change`, a change from automatic IPv6 to a static address with the link-local address of the router
   as the gateway, which is interrupted and then reverted, leaves the guest without an IPv6 default route
   until the next advertisement or restart.
