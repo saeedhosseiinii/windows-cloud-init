@@ -60,9 +60,9 @@ The options are off by default. Without them the network code works as in 1.2.0.
   list before.
 - **The result of the last run** for other programs, with `status_file` and `cloudbase-init --status`.
 - **`citype: nocloud` of Proxmox VE** works without the three file names in the `[nocloud]` section.
-  Proxmox VE writes this drive without long names, so Windows shows `META_DATA` and not `meta-data`. If
-  a configured name is not on the drive, it is tried in this form too. Configurations with the three lines
-  still work. Not tested on a real Windows yet.
+  Proxmox VE 8.4 writes this drive without long names, so Windows shows `META_DATA` and not `meta-data`.
+  Proxmox VE 9.3 writes it with them. If a configured name is not on the drive, the other form is tried
+  too. So a configuration with the three lines works with both. Not tested on a real Windows yet.
 - **`timezone`** in a cloud-config, with names like `Europe/Berlin`. This worked before, but it was not
   documented.
 
@@ -73,7 +73,7 @@ These changes have an effect without any new option. The first two are new in 1.
 - **`san_policy`** works without a change of `plugins`. If the option is already in your configuration
   and had no effect, it is applied on the first start after the upgrade.
 - **A NoCloud drive of Proxmox VE** that was not found before, because the `[nocloud]` file names were
-  not set, is found now if `NoCloudConfigDriveService` is in `metadata_services`. The first start after
+  not set or had the other form, is found now if `NoCloudConfigDriveService` is in `metadata_services`. The first start after
   the upgrade is then a first boot: the network and the password are set and the scripts are executed.
   If only some of the three names were set, the other files are found now too.
 - **HTTPS certificates of metadata services are checked now.** `https_allow_insecure` worked

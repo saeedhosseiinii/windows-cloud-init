@@ -117,6 +117,8 @@ class TestWindowsConfigDriveManager(unittest.TestCase):
                 (["meta-data", "META_DATA"], "meta-data", True),
                 (["USER_DATA", "NETWORK_CONFIG"], "meta-data", False),
                 (["META_DATA"], "META_DATA", True),
+                (["meta-data"], "META_DATA", True),
+                (["user-data"], "META_DATA", False),
                 (["my-file"], "my-file", True),
                 (["MY_FILE"], "my-file", True),
                 (["META_DATA", "meta-data"], "my-file", False)):

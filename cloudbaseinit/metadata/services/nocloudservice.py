@@ -721,11 +721,12 @@ class NoCloudConfigDriveService(baseconfigdrive.BaseConfigDriveService):
 
     def _get_data(self, path):
         get_data = super(NoCloudConfigDriveService, self)._get_data
+        name, other_name = drive_base.get_file_names(path)
         try:
-            return get_data(path)
+            return get_data(name)
         except base.NotExistingMetadataException:
-            # Proxmox VE writes this drive without long names
-            return get_data(drive_base.get_iso_name(path))
+            # Proxmox VE 8.4 writes no long names on this drive, 9.3 does
+            return get_data(other_name)
 
     def get_user_data(self):
         return self._get_cache_data(self._userdata_file)

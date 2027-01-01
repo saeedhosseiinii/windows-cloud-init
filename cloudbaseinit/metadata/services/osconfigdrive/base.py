@@ -18,12 +18,16 @@ import abc
 import tempfile
 
 
-def get_iso_name(path):
-    """Get the name of a file on an ISO drive without long names (Joliet).
+def get_file_names(path):
+    """Get the configured name of a file on the drive, and its other form.
 
-    ISO 9660 has only upper case letters, and "_" in the place of "-".
+    An ISO drive without long names (Joliet) has only upper case letters, and
+    "_" in the place of "-". It depends on the version of the hypervisor.
     """
-    return path.replace("-", "_").upper()
+    iso_name = path.replace("-", "_").upper()
+    if path == iso_name:
+        return path, path.replace("_", "-").lower()
+    return path, iso_name
 
 
 class BaseConfigDriveManager(object, metaclass=abc.ABCMeta):

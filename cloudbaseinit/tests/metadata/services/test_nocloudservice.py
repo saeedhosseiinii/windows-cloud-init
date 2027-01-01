@@ -654,9 +654,16 @@ class TestNoCloudConfigDriveService(unittest.TestCase):
             network_file="my-net"), "own")
 
     def test_configured_iso_names(self):
-        self._check_files(self._get_service(
-            self._get_files(ISO_NAMES, "iso"), metadata_file="META_DATA",
-            userdata_file="USER_DATA", network_file="NETWORK_CONFIG"), "iso")
+        files = self._get_files(ISO_NAMES, "iso")
+        both = dict(self._get_files(NORMAL_NAMES, "a"), **files)
+        for drive, suffix in (
+                (files, "iso"), (both, "iso"),
+                (self._get_files(NORMAL_NAMES, "a"), "a")):
+            with self.subTest(files=sorted(drive)):
+                self._check_files(self._get_service(
+                    drive, metadata_file="META_DATA",
+                    userdata_file="USER_DATA",
+                    network_file="NETWORK_CONFIG"), suffix)
 
     def test_missing_optional_files(self):
         for name in ("META_DATA", "meta-data"):

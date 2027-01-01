@@ -52,7 +52,7 @@ class WindowsConfigDriveManager(base.BaseConfigDriveManager):
         self._osutils = osutils_factory.get_os_utils()
 
     def _meta_data_file_exists(self, drive, metadata_file):
-        for name in (metadata_file, base.get_iso_name(metadata_file)):
+        for name in base.get_file_names(metadata_file):
             if os.path.exists(os.path.join(drive, name)):
                 return True
 
