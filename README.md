@@ -15,7 +15,8 @@ Google Cloud, VMware and more.
   Cloud-Init drive is applied on the next boot, for IPv4 and IPv6. If only the network changed, the
   scripts do not run again, and a password that you changed inside Windows is kept.
 - **Change to DHCP the same way,** also from a static address: DHCP for IPv4, DHCPv6 or router
-  advertisements for IPv6. An address that you added by hand is never removed by this change.
+  advertisements for IPv6. With `network_config_update = on_change`, as in the sample, this change
+  does not remove an address that you added by hand.
 - **The address goes to the right adapter.** With two or more adapters, Windows can list them in
   another order than the hypervisor. The order of the virtual hardware is used now.
 - **Nothing is changed that you did not fill in.** No password in the metadata means that the

@@ -77,8 +77,9 @@ The same as text, with the path of the installation:
 
     cloudbase-init.exe --config-file "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf" --status
 
-The exit code is 1 if the status is `error`, and 0 for every other status, also
-for `not started` if there is no file yet. After a restart of the system the
+The exit code is 1 if the status is `error`, 2 if `status_file` is not set or can
+not be read, and 0 for every other status, also for `not started` if there is no
+file yet. After a restart of the system the
 file has the result of the previous execution until the service starts, so
 compare `start`. An exit code of a script in the user data or in the local
 scripts folder is only in the log, it is not an error of a plugin.
@@ -350,8 +351,9 @@ from a DHCP server or, for IPv6, from the router. To apply these entries, set:
 
     network_apply_dhcp = true
 
-They are read from the config drive (the `interfaces` file and the OpenStack
-`network_data.json`) and from NoCloud. For each IP version with such an entry:
+They are read from the config drive and the OpenStack HTTP service (the
+`interfaces` file and `network_data.json`), NoCloud, MaaS and VMware. The
+metadata needs an instance id. For each IP version with such an entry:
 
     * On the first boot of an instance, static addresses, the default gateway
       and the DNS servers of the image are removed and DHCP is enabled.
@@ -374,6 +376,13 @@ They are read from the config drive (the `interfaces` file and the OpenStack
     * An IP version without any entry in the metadata is not changed. If there
       is a static address and a DHCP entry for the same IP version, the static
       one is used.
+    * An IP version that is disabled on the adapter is not changed. A warning is
+      written to the log. A change on a later boot, with `on_change`, is applied
+      after the IP version is enabled.
+    * If one adapter or IP version fails, the others are configured and the
+      plugin is executed again on the next boot. This does not remove an address
+      that the user added after the first try, unless the network metadata
+      changed.
     * NIC teams and VLANs are not changed.
 
 If this option is enabled on an instance that is already configured, a DHCP
@@ -397,7 +406,8 @@ does not show if it came from the router.
 With `network_config_update = once`, every new instance id is a first boot. On
 Proxmox VE this is every change on the Cloud-Init tab, so an address that was
 added by the user is removed then. Use both options together with `on_change`:
-a new instance id on the same machine is then handled like a later boot.
+a new instance id on the same machine is then handled like a later boot. This
+needs a valid UUID of the machine.
 
 Start the service once after the options are enabled, before the metadata
 changes. Without a saved network configuration, the next new instance id is a

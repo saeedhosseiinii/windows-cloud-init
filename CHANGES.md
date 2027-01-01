@@ -62,7 +62,8 @@ finished, and a real disk that loses its write cache.
 
 ## New in 1.3.0
 
-The options are off by default. Without them the network code works as in 1.2.0.
+The options are off by default. Without them the network code works as in 1.2.0, except for one point in
+"Before you upgrade".
 
 - **DHCP from the metadata**, with `network_apply_dhcp`: also from a static address to DHCP, for IPv4 and
   IPv6 (DHCPv6 and router announcements), and with your own DNS servers next to DHCP.
@@ -80,7 +81,7 @@ The options are off by default. Without them the network code works as in 1.2.0.
 
 ## Before you upgrade
 
-These changes have an effect without any new option. The first two are new in 1.3.0:
+These changes have an effect without any new option. The first three are new in 1.3.0:
 
 - **`san_policy`** works without a change of `plugins`. If the option is already in your configuration
   and had no effect, it is applied on the first start after the upgrade.
@@ -88,6 +89,10 @@ These changes have an effect without any new option. The first two are new in 1.
   not set or had the other form, is found now if `NoCloudConfigDriveService` is in `metadata_services`.
   The first start after the upgrade is then a first boot: the network and the password are set and the
   scripts are executed. If only some of the three names were set, the other files are found now too.
+  If the user data is found for the first time this way, then with `on_change` the next change of the
+  network is a new instance: the password is set again and the scripts are executed.
+- **DHCP that is enabled again** after a refused static address, with `on_change`, asks the DHCP server at
+  once. In 1.2.0 this could take two minutes.
 - **HTTPS certificates of metadata services are checked now.** `https_allow_insecure` worked
   the wrong way round. With a private certificate, set `https_ca_bundle`, or
   `https_allow_insecure = true`.
@@ -232,7 +237,18 @@ Thanks to their authors.
   address in the metadata and restart to go back.
 - With `network_apply_dhcp`, an IP version with an address that was added by hand is not changed to DHCP
   on a later boot, because Windows can remove this address. There is a warning in the log at every
-  boot until you remove the address.
+  boot until you remove the address. Until then, a change of the DNS servers of this adapter is not
+  applied for the other IP version either, and if an earlier change of the adapter was not finished,
+  the other IP version is not changed at all.
+- With `network_apply_dhcp`, an IP version that is disabled on the adapter is not changed to DHCP, and there
+  is a warning in the log. On the first boot this is not tried again. After a later change with
+  `on_change` it is: every start takes 5 seconds longer until you enable the IP version or remove the entry
+  from the metadata.
+- Without an instance id in the metadata, `network_apply_dhcp` and `network_remove_missing_ip_version`
+  have no effect, because this program can not tell which boot is the first one. There is a warning in
+  the log.
+- `on_change` needs a valid UUID of the machine (SMBIOS). Without it, every new instance id is a first
+  boot, so the two options remove addresses that were added by hand then.
 - With `on_change`, a change of the DNS servers in the metadata replaces the whole list of the adapter,
   also a server that was added by hand.
 - With `network_config_update = once`, every change on the Cloud-Init tab of Proxmox VE is a first boot
@@ -240,7 +256,8 @@ Thanks to their authors.
   added by hand. Use them with `on_change`.
 - The config drive of Proxmox VE (`configdrive2`) has the DNS servers of a Windows guest only next to a
   static address. With DHCP for all IP versions they are not on the drive. `citype: nocloud` has them.
-- DHCP entries are read from the config drive and from NoCloud, not from MaaS and OpenNebula.
+- DHCP entries are read from the config drive, NoCloud, the OpenStack HTTP service, MaaS and VMware, not
+  from OpenNebula.
 - Windows Server 2016 and 2022 do not use a DNS server that only the router announces (RDNSS), also without
   this program. Server 2019, 2025 and Windows 11 do. If there is no DHCPv6 server with a DNS server, set
   one in the metadata.
