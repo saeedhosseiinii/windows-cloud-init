@@ -60,16 +60,25 @@ class ExecutionStatus(object):
         self._data["metadata_service"] = name
         self._write()
 
+    def set_reboot_required(self):
+        self._data["reboot_required"] = True
+
     def add_error(self, source, ex):
         # The text of the exception can contain metadata, like a password
         self._data["errors"].append("%s: %s" % (source, type(ex).__name__))
 
-    def finish(self, reboot_required=False, restarting=False):
+    def finish(self, restarting=False):
         status = ERROR if self._data["errors"] else DONE
         self._data.update(
-            status=RESTARTING if restarting else status,
-            reboot_required=bool(reboot_required), finish=_get_time())
+            status=RESTARTING if restarting else status, finish=_get_time())
         self._write()
+
+    def fail(self, ex):
+        # The result does not change any more, for example if the service can
+        # not be stopped at the end
+        if not self._data["finish"]:
+            self.add_error("cloudbase-init", ex)
+            self.finish()
 
     @staticmethod
     @retry_decorator.retry_decorator(
@@ -100,13 +109,17 @@ def show():
     try:
         with open(CONF.status_file, encoding="utf-8") as stream:
             data = json.load(stream)
+        status = data["status"]
     except FileNotFoundError:
-        data = {"status": NOT_STARTED}
+        data, status = {}, NOT_STARTED
+    except (OSError, ValueError, LookupError, TypeError) as ex:
+        raise exception.CloudbaseInitException(
+            'Cannot read the status file: %r' % ex)
 
-    print("status: %s" % data["status"])
+    print("status: %s" % status)
     for name in ("start", "finish", "metadata_service", "reboot_required"):
         if data.get(name):
             print("%s: %s" % (name, data[name]))
     for error in data.get("errors", []):
         print("error: %s" % error)
-    return 1 if data["status"] == ERROR else 0
+    return 1 if status == ERROR else 0

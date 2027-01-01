@@ -19,6 +19,7 @@ import sys
 from oslo_log import log as oslo_logging
 
 from cloudbaseinit import conf as cloudbaseinit_conf
+from cloudbaseinit import exception
 from cloudbaseinit import init
 from cloudbaseinit import instance
 from cloudbaseinit.osutils import factory as osutils_factory
@@ -40,7 +41,11 @@ def main():
     CONF(args)
     if STATUS_ARGUMENT in sys.argv[1:]:
         # Without the log, the service can have the file open
-        sys.exit(status.show())
+        try:
+            sys.exit(status.show())
+        except exception.CloudbaseInitException as exc:
+            print(exc, file=sys.stderr)
+            sys.exit(2)
     logging.setup('cloudbaseinit')
 
     try:
@@ -51,8 +56,7 @@ def main():
         try:
             manager.configure_host()
         except Exception as exc:
-            manager.status.add_error("cloudbase-init", exc)
-            manager.status.finish()
+            manager.status.fail(exc)
             raise
     except Exception as exc:
         LOG.exception(exc)

@@ -110,6 +110,8 @@ class InitManager(object):
                 LOG.exception(ex)
                 self.status.add_error(plugin_name, ex)
                 success = False
+        if reboot_required:
+            self.status.set_reboot_required()
         return success, reboot_required
 
     def _check_plugin_os_requirements(self, osutils, plugin):
@@ -203,12 +205,12 @@ class InitManager(object):
 
     def configure_host(self):
         service = None
+        self.status.start()
         osutils = osutils_factory.get_os_utils()
 
         if CONF.reset_service_password and sys.platform == 'win32':
             self._reset_service_password_and_respawn(osutils)
 
-        self.status.start()
         LOG.info('Cloudbase-Init version: %s', version.get_version())
         plugins_factory.check_plugins_per_boot()
         osutils.wait_for_boot_completion()
@@ -258,12 +260,12 @@ class InitManager(object):
         if reboot_required and CONF.allow_reboot:
             try:
                 LOG.info("Rebooting")
-                self.status.finish(reboot_required, restarting=True)
+                self.status.finish(restarting=True)
                 osutils.reboot()
             except Exception as ex:
                 LOG.error('reboot failed with error \'%s\'' % ex)
                 self.status.add_error("reboot", ex)
-                self.status.finish(reboot_required)
+                self.status.finish()
         else:
             LOG.info("Plugins execution done")
 
@@ -275,7 +277,7 @@ class InitManager(object):
                 except Exception as ex:
                     LOG.exception(ex)
 
-            self.status.finish(reboot_required)
+            self.status.finish()
             if CONF.stop_service_on_exit:
                 LOG.info("Stopping Cloudbase-Init service")
                 osutils.terminate()

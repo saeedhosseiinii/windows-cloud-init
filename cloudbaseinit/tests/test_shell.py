@@ -12,9 +12,12 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import contextlib
+import io
 import unittest
 import unittest.mock as mock
 
+from cloudbaseinit import exception
 from cloudbaseinit import shell
 from cloudbaseinit.tests import testutils
 
@@ -55,6 +58,16 @@ class TestShell(unittest.TestCase):
         mock_setup.assert_not_called()
         mock_init_manager.assert_not_called()
 
+    @mock.patch("cloudbaseinit.shell.status.show",
+                side_effect=exception.CloudbaseInitException("fake error"))
+    @mock.patch("sys.argv", ["cloudbase-init", "--status"])
+    def test_main_status_fails(self, *_):
+        with contextlib.redirect_stderr(io.StringIO()) as output:
+            with self.assertRaises(SystemExit) as result:
+                shell.main()
+        self.assertEqual(2, result.exception.code)
+        self.assertEqual("fake error\n", output.getvalue())
+
     @mock.patch("sys.argv", ["cloudbase-init"])
     def test_main_fails(self, mock_init_manager, *_):
         manager = mock_init_manager.return_value
@@ -62,5 +75,4 @@ class TestShell(unittest.TestCase):
         with testutils.LogSnatcher("cloudbaseinit.shell"):
             self.assertRaises(ValueError, shell.main)
         self.assertEqual(
-            [mock.call.add_error("cloudbase-init", error),
-             mock.call.finish()], manager.status.mock_calls)
+            [mock.call.fail(error)], manager.status.mock_calls)

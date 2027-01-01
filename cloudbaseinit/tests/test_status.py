@@ -115,6 +115,16 @@ class TestStatus(unittest.TestCase):
         self.assertEqual([mock.call(0.1)] * 10, mock_sleep.mock_calls)
 
     @mock.patch("time.sleep")
+    def test_folder_is_not_writable(self, mock_sleep):
+        # The start of the system must not wait for it
+        with mock.patch("cloudbaseinit.status.open", create=True,
+                        side_effect=PermissionError):
+            with testutils.LogSnatcher("cloudbaseinit.status") as snatcher:
+                status.ExecutionStatus().start()
+        self.assertIn("Cannot write the status file", snatcher.output[0])
+        mock_sleep.assert_not_called()
+
+    @mock.patch("time.sleep")
     def test_file_stays_locked(self, _):
         execution = status.ExecutionStatus()
         with mock.patch("os.replace", side_effect=PermissionError):
@@ -192,6 +202,42 @@ class TestStatus(unittest.TestCase):
         self.assertEqual(("done", True),
                          (data["status"], data["reboot_required"]))
 
+    def test_restart_of_an_earlier_plugin(self):
+        manager = init.InitManager()
+        with testutils.LogSnatcher("cloudbaseinit.init"):
+            for reboot_required in (True, False):
+                plugin = self._get_plugin(
+                    (base.PLUGIN_EXECUTION_DONE, reboot_required))
+                manager._exec_plugin(mock.Mock(), None, plugin, None, {})
+        manager.status.finish()
+        self.assertTrue(self._read()["reboot_required"])
+
+    def test_error_after_the_end(self):
+        # For example if the service is not running and can not be stopped
+        execution = status.ExecutionStatus()
+        execution.start()
+        execution.set_reboot_required()
+        execution.finish()
+        data = self._read()
+        execution.fail(OSError())
+        self.assertEqual(data, self._read())
+        self.assertEqual(("done", True),
+                         (data["status"], data["reboot_required"]))
+
+    @testutils.ConfPatcher("reset_service_password", True)
+    @mock.patch("sys.platform", "win32")
+    @mock.patch("cloudbaseinit.osutils.factory.get_os_utils")
+    def test_service_password_reset_fails(self, mock_get_os_utils):
+        mock_get_os_utils.return_value.reset_service_password.side_effect = (
+            OSError)
+        manager = init.InitManager()
+        self.assertRaises(OSError, manager.configure_host)
+        manager.status.fail(OSError())
+        data = self._read()
+        self.assertEqual(("error", ["cloudbase-init: OSError"], "1.2.3"),
+                         (data["status"], data["errors"], data["version"]))
+        self.assertIsNotNone(data["start"])
+
     def test_finished_before_service_stops(self):
         osutils = mock.Mock()
         during = []
@@ -218,6 +264,12 @@ class TestStatus(unittest.TestCase):
             status.ExecutionStatus().start()
         mock_open.assert_not_called()
         self.assertRaises(exception.CloudbaseInitException, status.show)
+
+    def test_show_damaged_file(self):
+        for text in ("", "{", "[]", "{}", '"text"'):
+            with open(self._path, "w") as stream:
+                stream.write(text)
+            self.assertRaises(exception.CloudbaseInitException, status.show)
 
     def test_show(self):
         self.assertEqual((0, "status: not started\n"), self._show())
