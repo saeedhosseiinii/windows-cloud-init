@@ -649,10 +649,11 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             dhcp_versions = applied.pop("dhcp", [])
             # What is not in the metadata any more is left as it is, but DHCP
             # without DNS servers means the ones of the DHCP server
-            nameservers = adapter_config["dns"] or [
-                nameserver for nameserver in applied["dns"]
-                if not _is_dhcp(adapter_config[
-                    "ipv6" if netaddr.valid_ipv6(nameserver) else "ipv4"])]
+            nameservers = adapter_config["dns"] + [
+                nameserver for ip_version in (4, 6)
+                if not _get_nameservers(adapter_config["dns"], ip_version) and
+                not _is_dhcp(adapter_config["ipv%d" % ip_version])
+                for nameserver in _get_nameservers(applied["dns"], ip_version)]
             adapter_config = {key: value or applied[key]
                               for key, value in adapter_config.items()}
             adapter_config["dns"] = nameservers
@@ -695,9 +696,12 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 applied, pending=pending, dhcp=dhcp_versions)
             self._save_applied_config(osutils, instance_id, saved_config)
             try:
+                # DHCP is not restored if the user set an address since then
                 skipped = self._update_adapter(
                     osutils, name, adapter_config, old_configs,
-                    dhcp_versions)
+                    [ip_version for ip_version in dhcp_versions
+                     if not self._is_set_by_hand(
+                         osutils, name, ip_version, old_configs + pending)])
             except Exception as ex:
                 LOG.exception(ex)
                 failed_adapters.append(adapter)

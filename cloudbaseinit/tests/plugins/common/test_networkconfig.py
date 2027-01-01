@@ -1379,6 +1379,7 @@ class TestNetworkConfigPluginUpdate(unittest.TestCase):
 
         # DHCP was already disabled when the update was interrupted
         self._osutils.is_dhcp_enabled.side_effect = None
+        self._osutils.get_manual_addresses.return_value = []
         self._osutils.update_static_network_config.side_effect = None
         self._update(adapter)
         self._assert_updated(

@@ -567,6 +567,33 @@ class TestDefaults(DHCPTestCase):
             self._boot(STATIC, success=False)
             self.assertTrue(self._windows.show(4)[0])
 
+    def _refuse_static_address(self):
+        self._set_option("network_config_update", "on_change")
+        self._windows.duplicates = ["192.0.2.10"]
+        self._boot(DHCP4 + ONLY_STATIC6)
+        self._boot(STATIC + ONLY_STATIC6, success=False)
+        self.assertTrue(self._windows.show(4)[0])
+
+    def test_address_set_by_hand_after_refused_one(self):
+        self._refuse_static_address()
+        self._windows.set_static(4, ["192.0.2.99/24"], "192.0.2.77")
+        by_hand = (False, ["192.0.2.99/24"], ["192.0.2.77"])
+        for _ in range(2):
+            self._boot(STATIC + ONLY_STATIC6, success=False)
+            self.assertEqual(by_hand, self._windows.show(4)[:3])
+        self._boot(ONLY_STATIC6)
+        self.assertEqual(by_hand, self._windows.show(4)[:3])
+
+    def test_address_set_by_hand_is_removed_again(self):
+        self._refuse_static_address()
+        self._windows.set_static(4, ["192.0.2.99/24"], "192.0.2.77")
+        self._boot(STATIC + ONLY_STATIC6, success=False)
+        self._windows.addresses[:] = [
+            address for address in self._windows.addresses
+            if address.IPAddress != "192.0.2.99"]
+        self._boot(STATIC + ONLY_STATIC6, success=False)
+        self.assertTrue(self._windows.show(4)[0])
+
     def test_dhcp_is_enabled_again_without_ipv6(self):
         # EnableDHCP is refused if the adapter has no address at all
         self._set_option("network_config_update", "on_change")
@@ -1199,6 +1226,14 @@ class TestUpdate(DHCPTestCase):
         self._assert_network(ON_DHCP[:3] + (["192.0.2.55"],))
         self._boot(NOCLOUD_DHCP4[:NOCLOUD_DHCP4.index("    - type: names")])
         self._assert_network(ON_DHCP)
+
+    def test_dns_of_one_ip_version_removed_before(self):
+        # The server stays on the adapter, and must not be forgotten
+        self._boot(STATIC.replace("192.0.2.53", "192.0.2.53 2001:db8::53"))
+        self._boot(STATIC.replace("192.0.2.53", "2001:db8::53"))
+        self.assertEqual(["192.0.2.53"], self._windows.show(4)[3])
+        self._boot(DHCP4)
+        self.assertEqual(ON_DHCP, self._windows.show(4))
 
     def test_dns_added_by_hand_is_kept(self):
         self._boot(STATIC)
