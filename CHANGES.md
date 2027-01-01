@@ -37,7 +37,8 @@ Only on some versions:
 The other options and the kinds of user data were tested with earlier builds of this code, many of them only
 on Server 2022.
 
-**Version 1.3.0** on the same five versions of Windows, in English:
+**Version 1.3.0** on the same five versions of Windows, in English. Server 2016, 2019 and 2022 on Proxmox VE
+8.4, Server 2025 and Windows 11 on 9.3:
 
 - Clean install, upgrade from Cloudbase-Init 1.1.8 and from 1.2.0, with the new options off and then on, removal
 - Static address to DHCP, DHCPv6 and automatic IPv6, and back, also only one IP version. With a DHCP server
