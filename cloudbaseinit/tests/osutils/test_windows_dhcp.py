@@ -22,6 +22,7 @@ The route and the address of the router arrive only when router discovery is
 enabled again.
 """
 
+import datetime
 import importlib
 import json
 import textwrap
@@ -837,6 +838,27 @@ class TestFirstBoot(DHCPTestCase):
         output = self._boot("auto lo\niface lo inet loopback\n",
                             success=False)
         self.assertTrue(any("not in the metadata" in line for line in output))
+        self._boot(STATIC_AUTO6)
+        self._assert_network(ON_STATIC)
+
+    def test_no_metadata_for_another_instance(self):
+        # For example a clone of a machine with a failed first boot
+        self._fail_ipv6(STATIC_AUTO6)
+        self._windows.changes.clear()
+        self._boot("auto lo\niface lo inet loopback\n", "id2")
+        self.assertEqual([], self._get_network_changes())
+
+    def test_instance_id_is_a_date(self):
+        self._set_option("network_config_update", "once")
+        self._boot(STATIC_AUTO6, datetime.date(2024, 5, 1))
+        self._assert_network(ON_STATIC)
+
+    def test_back_to_metadata_that_failed_without_the_options(self):
+        self._fail_ipv6(STATIC_AUTO6)
+        self._windows.failures = []
+        self._set_option("network_apply_dhcp", False)
+        self._boot(STATIC_AUTO6.replace("192.0.2.10", "192.0.2.11"), "id2")
+        self._set_option("network_apply_dhcp", True)
         self._boot(STATIC_AUTO6)
         self._assert_network(ON_STATIC)
 

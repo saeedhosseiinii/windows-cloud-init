@@ -824,13 +824,15 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         the rest.
         """
         osutils = osutils_factory.get_os_utils()
+        # For example a date, if it has no quotes in a YAML file
+        instance_id = str(instance_id)
         result = plugin_base.PLUGIN_EXECUTION_DONE, False
         error = None
         progress = osutils.get_config_value(FIRST_BOOT_NAME)
         progress = json.loads(progress) if progress else {}
         if progress:
             config = self._get_config(service, include_dhcp=True)
-            if config == {}:
+            if config == {} and progress["instance_id"] == instance_id:
                 raise exception.CloudbaseInitException(
                     "The network configuration of the first boot is not "
                     "finished, but it is not in the metadata any more")
@@ -892,6 +894,10 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         if is_first_boot:
             result = self._execute_first_boot(service, instance_id)
         else:
+            osutils = osutils_factory.get_os_utils()
+            if instance_id and osutils.get_config_value(FIRST_BOOT_NAME):
+                # It does not describe the network any more
+                self._save_first_boot(osutils, {})
             result = self._execute(service)
         if self.is_update_enabled():
             try:
