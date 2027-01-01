@@ -40,25 +40,36 @@ on Server 2022.
 **Version 1.3.0** on the same five versions of Windows, in English:
 
 - Clean install, upgrade from Cloudbase-Init 1.1.8 and from 1.2.0, with the new options off and then on, removal
-- Static address to DHCP, DHCPv6 and automatic IPv6, and back, also only one IP version, with a DHCP server
-  that gives the old address again, and without any DHCP server
-- Addresses that were added by hand stay, also after a new password in the metadata
+- Static address to DHCP, DHCPv6 and automatic IPv6, and back, also only one IP version. With a DHCP server
+  that gives the old address again, without any DHCP server, and with the network cable of the virtual
+  machine disconnected
+- The same change if the static IPv6 gateway is the link-local address of the router
 - First boot of an image with a static address: DHCP, automatic IPv6 and a guest with only IPv6
+- IPv6 disabled on the adapter, on the first boot and after a change, and enabled again later
+- A first boot that fails for one IP version or one adapter, and the next starts: with the same metadata, with
+  other metadata, without the drive, and with an adapter that is added later
+- Addresses that were added by hand stay, also after a new password in the metadata and after a first boot
+  that failed
+- A static address that another machine uses
 - A static IPv6 address without a gateway
 - Own DNS servers next to DHCP, `citype: nocloud` with and without the `[nocloud]` file names
 - `san_policy`, `timezone`, a wrong `kms_host`, `status_file` and `--status`
-- 25 power cuts on each version just before, during and just after a change between a static address and DHCP,
-  with IPv4 and IPv6. In 56 of the 125 the change was not finished yet. The next boot always ended with the
-  right addresses
-- Two adapters with IPv4 and IPv6, a clone made with Sysprep, and `enable_user_if_disabled` with a password
+- Two adapters with IPv4 and IPv6, two adapters on DHCP, a clone made with Sysprep, and
+  `enable_user_if_disabled` with a password
+- 80 power cuts on each version, with IPv4 and IPv6 and one adapter: 25 around a change between a static
+  address and DHCP, and 55 around a first boot and its second try. In many of them the change was not
+  finished yet. The next start always ended with the right addresses
+
+Only on some versions: power cuts in the first seconds after the first use of the disk plugins, on Server 2022
+and 2025. All plugins worked on the next start.
 
 **Not tested:** other languages with 1.3.0, a logon with Remote Desktop, other hypervisors, physical computers,
 and the other platforms of Cloudbase-Init, for example OpenStack, Amazon EC2 and Azure. `network_apply_dhcp`
-was tested with the drives of Proxmox VE and one adapter, not with the `network_data.json` of OpenStack. The
-passwords were checked with the logon function of Windows.
+was tested with the drives of Proxmox VE, not with the `network_data.json` of OpenStack. The passwords were
+checked with the logon function of Windows.
 
-**Power cuts, not tested:** two adapters, a second cut or another new address before the next boot is
-finished, and a real disk that loses its write cache.
+**Power cuts, not tested:** two adapters, a second cut before the next boot is finished, and a real disk that
+loses its write cache.
 
 ## New in 1.3.0
 
