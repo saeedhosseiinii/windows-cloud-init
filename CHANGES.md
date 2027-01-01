@@ -244,6 +244,8 @@ Thanks to their authors.
 - Windows Server 2016 and 2022 do not use a DNS server that only the router announces (RDNSS), also without
   this program. Server 2019, 2025 and Windows 11 do. If there is no DHCPv6 server with a DNS server, set
   one in the metadata.
+- If a DHCPv6 server gave addresses before and now gives only the DNS server, Windows can keep the adapter
+  without an IPv6 DNS server, also without this program. Set one in the metadata.
 - Windows Server 2016 can need one more restart before it gets an address from a DHCPv6 server that was not
   there at its start. This program is not involved in it.
 - After the first boot with a static IPv6 address and no IPv6 gateway, the default route of the router is
