@@ -1292,6 +1292,20 @@ class TestUpdate(DHCPTestCase):
         self._boot(DHCP4)
         self.assertEqual(ON_DHCP, self._windows.show(4))
 
+    def test_dns_set_by_hand_is_kept(self):
+        def get_network(nameservers):
+            return STATIC_BOTH.replace("192.0.2.53", nameservers)
+
+        self._boot(get_network("192.0.2.53 2001:db8::53"))
+        self._windows.dns[2] = ["192.0.2.99"]
+        # Not in the metadata any more, then only the other IP version changes
+        for nameserver in ("2001:db8::53", "2001:db8::54"):
+            self._boot(get_network(nameserver))
+            self.assertEqual(["192.0.2.99"], self._windows.show(4)[3])
+            self.assertEqual([nameserver], self._windows.show(6)[3])
+        self._boot(get_network("192.0.2.54 2001:db8::54"))
+        self.assertEqual(["192.0.2.54"], self._windows.show(4)[3])
+
     def test_dns_added_by_hand_is_kept(self):
         self._boot(STATIC)
         self._windows.dns[2] = ["192.0.2.53", "192.0.2.99"]

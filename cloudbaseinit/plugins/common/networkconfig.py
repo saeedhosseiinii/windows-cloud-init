@@ -591,15 +591,17 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                         raise
                     LOG.exception(ex)
                     failed.append(ip_version)
-        # An IP version that was not changed keeps its DNS servers
+        # An IP version that was not changed keeps its DNS servers, also the
+        # ones that the user set
         ip_versions = [ip_version for ip_version in (4, 6)
                        if ip_version not in failed + skipped]
-        nameservers, *replaced_nameservers = [
-            [nameserver for nameserver in dns_config["dns"]
-             if (6 if netaddr.valid_ipv6(nameserver) else 4) in ip_versions]
-            for dns_config in [config] + old_configs]
-        if nameservers and any(value != nameservers
-                               for value in replaced_nameservers):
+        nameservers = [
+            nameserver for ip_version in ip_versions
+            for nameserver in _get_nameservers(config["dns"], ip_version)
+            if any(_get_nameservers(old_config["dns"], ip_version) !=
+                   _get_nameservers(config["dns"], ip_version)
+                   for old_config in old_configs)]
+        if nameservers:
             osutils.set_dns_nameservers(name, nameservers)
         for ip_version in ip_versions:
             old_nameservers = [

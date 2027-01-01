@@ -270,8 +270,11 @@ Thanks to their authors.
   the log.
 - `on_change` needs a valid UUID of the machine (SMBIOS). Without it, every new instance id is a first
   boot, so the two options remove addresses that were added by hand then.
-- With `on_change`, a change of the DNS servers in the metadata replaces the whole list of the adapter,
-  also a server that was added by hand.
+- With `on_change`, a change of the DNS servers in the metadata replaces the whole list of that IP
+  version on the adapter, also a server that was added by hand.
+- With `on_change`, a change from automatic IPv6 to a static address with the link-local address of the router
+  as the gateway, which is interrupted and then reverted, leaves the guest without an IPv6 default route
+  until the next advertisement or restart.
 - With `network_config_update = once`, every change on the Cloud-Init tab of Proxmox VE is a first boot
   for `network_apply_dhcp` and `network_remove_missing_ip_version`, so they remove addresses that were
   added by hand. Use them with `on_change`.
