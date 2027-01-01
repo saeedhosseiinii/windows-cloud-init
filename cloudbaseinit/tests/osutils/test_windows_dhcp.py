@@ -22,13 +22,15 @@ EnableDHCP needs an IP address on the adapter. The old address is used until
 there is a lease, and a lease of the same address looks like a static one
 until the next start. What is static stays in the persistent store if the IP
 version is disabled on the adapter.
-The route and the address of the router arrive only when router discovery is
-enabled again.
+There is one route for a router and a static gateway with the same address. If
+it was removed, it comes back after the next start, a solicitation, or when
+router discovery is enabled.
 """
 
 import datetime
 import importlib
 import json
+import socket
 import textwrap
 import unittest
 import unittest.mock as mock
@@ -82,6 +84,8 @@ iface eth0 inet6 static
         gateway 2001:db8::1
         dns-nameservers 2001:db8::53
 """
+# The static gateway is the address of the router too
+ROUTER_STATIC6 = ONLY_STATIC6.replace("2001:db8::1\n", LEASE6[1] + "\n")
 DHCP4 = "auto eth0\niface eth0 inet dhcp\n"
 AUTO6 = "auto eth0\niface eth0 inet6 auto\n"
 DHCP_BOTH = DHCP4 + "iface eth0 inet6 auto\n"
@@ -123,7 +127,7 @@ class PowerCut(BaseException):
 
 
 class WrongOrder(BaseException):
-    """The adapter would have no IPv4 address for minutes."""
+    """The adapter would be without an address or a route for minutes."""
 
 
 class FakeObject(object):
@@ -148,6 +152,9 @@ class FakeWindows(object):
         # The address families that are disabled on the adapter
         self.disabled = set()
         self.router_discovery = 1
+        # How often Windows does not take the value 1
+        self.router_discovery_failures = 0
+        self.is_router_route_removed = False
         for family in (2, 23):
             interface = FakeObject(
                 InterfaceAlias=NAME, AddressFamily=family, Dhcp=1,
@@ -205,7 +212,13 @@ class FakeWindows(object):
         if (instance.AddressFamily == 2 and self._enabled[2] and
                 (is_address or instance.origin == DHCP)):
             raise WrongOrder("Deleted while DHCP is enabled")
+        if not is_address and self._is_router_route(instance):
+            self.is_router_route_removed = True
         instances.remove(instance)
+
+    @staticmethod
+    def _is_router_route(route):
+        return (route.DestinationPrefix, route.NextHop) == ("::/0", LEASE6[1])
 
     def _add_lease(self, family):
         if not self.dhcp_server:
@@ -218,8 +231,13 @@ class FakeWindows(object):
                    for value in self.addresses if value.origin == OLD):
                 origin = MANUAL
             self._remove(self.addresses, family, OLD)
-        self._add_address(family, address, origin, DHCP)
-        self._add_route(family, DEFAULT_ROUTES[family], gateway, DHCP)
+        if family == 2 or not any(
+                (value.AddressFamily, value.origin) == (23, DHCP)
+                for value in self.addresses):
+            self._add_address(family, address, origin, DHCP)
+        if family == 2 or not self.is_router_route_removed and not any(
+                self._is_router_route(route) for route in self.routes):
+            self._add_route(family, DEFAULT_ROUTES[family], gateway, DHCP)
 
     @staticmethod
     def _remove(instances, family, origin):
@@ -240,10 +258,13 @@ class FakeWindows(object):
         self._ask_router()
 
     def _ask_router(self):
-        if (self.router_discovery and self._enabled[23] and
-                not any((route.AddressFamily, route.origin) == (23, DHCP)
-                        for route in self.routes)):
+        self.is_router_route_removed = False
+        if self.router_discovery and self._enabled[23]:
             self._add_lease(23)
+
+    def solicit(self):
+        self.change("solicit")
+        self._ask_router()
 
     def get_adapter_config(self, InterfaceIndex):
         assert InterfaceIndex == 5
@@ -269,8 +290,12 @@ class FakeWindows(object):
         if (family == 23 and
                 interface.RouterDiscovery != self.router_discovery):
             self.change("router discovery", interface.RouterDiscovery)
+            if not interface.RouterDiscovery:
+                raise WrongOrder("Router discovery is disabled")
+            if self.router_discovery_failures:
+                self.router_discovery_failures -= 1
+                return
             self.router_discovery = interface.RouterDiscovery
-            self._remove_lease(family)
             self._ask_router()
             return
         self.change("dhcp", family, interface.Dhcp)
@@ -281,6 +306,8 @@ class FakeWindows(object):
         self._enabled[family] = interface.Dhcp
         if interface.Dhcp:
             self._remove(self.addresses, family, MANUAL)
+            if family == 23 and self.router_discovery:
+                self._add_lease(family)
         else:
             self._remove_lease(family)
 
@@ -307,6 +334,10 @@ class FakeWindows(object):
     def create_route(self, AddressFamily, InterfaceAlias, DestinationPrefix,
                      NextHop=None):
         self.change("create", DestinationPrefix)
+        if (DestinationPrefix, NextHop) in [
+                (route.DestinationPrefix, route.NextHop)
+                for route in self.query(self.routes)]:
+            raise Exception("Instance MSFT_NetRoute already exists")
         self._add_route(
             AddressFamily, DestinationPrefix,
             NextHop or ("::" if AddressFamily == 23 else "0.0.0.0"), MANUAL)
@@ -414,10 +445,14 @@ class DHCPTestCase(unittest.TestCase):
 
         self._conn = conn
         self._sleep = mock.Mock()
+        self._socket = mock.MagicMock()
+        self._socket.return_value.__enter__.return_value.sendto.side_effect = (
+            lambda _, address: self._solicit(address[3]))
         for patcher in (
                 mock.patch.object(windows, "wmi",
                                   mock.Mock(WMI=lambda moniker: conn)),
                 mock.patch.object(windows.time, "sleep", self._sleep),
+                mock.patch.object(windows.socket, "socket", self._socket),
                 mock.patch.object(instance, "FINGERPRINT_ITERATIONS", 1),
                 mock.patch("cloudbaseinit.osutils.factory.get_os_utils",
                            return_value=self._osutils)):
@@ -425,6 +460,10 @@ class DHCPTestCase(unittest.TestCase):
             self.addCleanup(patcher.stop)
         for name, value in self.OPTIONS.items():
             self._set_option(name, value)
+
+    def _solicit(self, interface_index):
+        self.assertEqual(5, interface_index)
+        self._windows.solicit()
 
     def _set_option(self, name, value):
         patcher = testutils.ConfPatcher(name, value)
@@ -1032,11 +1071,29 @@ class TestFirstBoot(DHCPTestCase):
             (False, ["2001:db8::10/64"], [], ["2001:db8::53"]))
 
     def test_router_discovery_is_tried_again(self):
+        for failures in (1, 2):
+            self._windows.set_static(6, ["2001:db8:9::9/64"])
+            self._windows.router_discovery = 0
+            self._windows.router_discovery_failures = failures
+            self._boot(AUTO6, "id%d" % failures)
+            self.assertEqual(1, self._windows.router_discovery)
+            self._assert_network(ON_DHCP)
+
+    def test_router_discovery_can_not_be_enabled(self):
         self._windows.set_static(6, ["2001:db8:9::9/64"])
-        self._fail_once("router discovery", 1)
+        self._windows.router_discovery = 0
+        self._windows.router_discovery_failures = 3
+        output = self._boot(AUTO6, success=False)
+        self.assertTrue(any("Cannot enable IPv6 router" in line
+                            for line in output))
         self._boot(AUTO6)
-        self.assertEqual(1, self._windows.router_discovery)
         self._assert_network(ON_DHCP)
+
+    def test_image_has_the_gateway_of_the_router(self):
+        self._windows.set_static(6, ["2001:db8:9::9/64"], LEASE6[1])
+        self._boot(AUTO6)
+        self._assert_network(ON_DHCP)
+        self.assertNotIn(("solicit",), self._windows.changes)
 
     def test_dns_reset_fails(self):
         self._set_image()
@@ -1255,6 +1312,71 @@ class TestUpdate(DHCPTestCase):
         # The way back
         self._boot(STATIC)
         self._assert_network(ON_STATIC)
+
+    def _get_solicitations(self, network=AUTO6):
+        return self._boot_changes(network).count(("solicit",))
+
+    def test_gateway_of_the_router(self):
+        # Windows removes the route of the router with the static gateway
+        self._boot(ROUTER_STATIC6)
+        self.assertEqual(1, self._get_solicitations())
+        self._assert_network(ON_DHCP)
+        self._socket.assert_called_once_with(
+            socket.AF_INET6, socket.SOCK_RAW, 58)
+        self._socket.return_value.__exit__.assert_called_once()
+        sock = self._socket.return_value.__enter__.return_value
+        self.assertEqual([
+            mock.call.setsockopt(41, socket.IPV6_MULTICAST_HOPS, 255),
+            mock.call.setsockopt(41, socket.IPV6_MULTICAST_IF, 5),
+            mock.call.sendto(b"\x85" + bytes(7), ("ff02::2", 0, 0, 5))],
+            sock.mock_calls)
+
+    def test_gateway_of_the_router_with_disabled_router_discovery(self):
+        self._boot(ROUTER_STATIC6)
+        self._windows.router_discovery = 0
+        self._boot(AUTO6)
+        self._assert_network(ON_DHCP)
+
+    def test_no_solicitation(self):
+        for gateway in ("2001:db8::1", "fe80::1"):
+            self._boot(ROUTER_STATIC6.replace(LEASE6[1], gateway))
+            self.assertEqual(0, self._get_solicitations())
+            self._assert_network(ON_DHCP)
+
+    def test_router_answers_late(self):
+        solicit = self._windows.solicit
+        for count in (2, 3):
+            self._boot(ROUTER_STATIC6)
+            self._windows.solicit = mock.Mock(
+                side_effect=[None] * (count - 1) + [mock.DEFAULT],
+                wraps=solicit)
+            self._sleep.reset_mock()
+            self._boot(AUTO6)
+            self.assertEqual(count, self._windows.solicit.call_count)
+            self.assertEqual([mock.call(1)] * count, self._sleep.mock_calls)
+            self._assert_network(ON_DHCP)
+
+    def test_router_does_not_answer(self):
+        self._boot(ROUTER_STATIC6)
+        self._windows.solicit = mock.Mock()
+        self._boot(AUTO6)
+        self.assertEqual(3, self._windows.solicit.call_count)
+        self._assert_network(ON_DHCP, (True, [LEASE6[0]], [], []))
+        # Windows asks at its start
+        self.assertEqual([], self._boot_changes(AUTO6))
+        self._assert_network(ON_DHCP)
+
+    def test_solicitation_is_refused(self):
+        self._boot(ROUTER_STATIC6)
+        self._socket.side_effect = PermissionError("fake error")
+        output = self._boot(AUTO6)
+        self.assertTrue(any("fake error" in line for line in output))
+        self._socket.assert_called_once()
+        self.assertTrue(self._windows.show(6)[0])
+
+    def test_power_cut_with_the_gateway_of_the_router(self):
+        self._test_power_cut(
+            ROUTER_STATIC6, AUTO6, [ON_DHCP, ON_DHCP6])
 
     def test_address_added_by_hand(self):
         self._boot(STATIC)

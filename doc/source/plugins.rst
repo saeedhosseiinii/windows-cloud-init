@@ -371,9 +371,11 @@ metadata needs an instance id. For each IP version with such an entry:
       back, set a static address in the metadata and restart.
     * DNS servers next to the DHCP entry are set. Without them, the servers of
       DHCP are used.
-    * IPv6 router discovery is enabled if it was disabled. After a change to
-      automatic IPv6 the routers are asked at once, so the guest does not wait
-      for the next advertisement.
+    * IPv6 router discovery is enabled if it was disabled. If the old static
+      gateway was the link-local address of the router, Windows removes the
+      route of the router with it. The routers are asked for it at once. If
+      none answers, it comes back with the next advertisement or at the next
+      start of Windows.
     * An IP version without any entry in the metadata is not changed. If there
       is a static address and a DHCP entry for the same IP version, the static
       one is used.

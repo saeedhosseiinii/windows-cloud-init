@@ -19,6 +19,7 @@ import ctypes
 from ctypes import wintypes
 import os
 import re
+import socket
 import struct
 import subprocess
 import time
@@ -59,6 +60,9 @@ ADDRESS_STATE_DUPLICATE = 2
 PREFIX_ORIGIN_MANUAL = 1
 ROUTER_DISCOVERY_DISABLED = 0
 ROUTER_DISCOVERY_ENABLED = 1
+ROUTER_DISCOVERY_RETRY_COUNT = 3
+ROUTER_SOLICITATION_COUNT = 3
+ALL_ROUTERS_ADDRESS = "ff02::2"
 DUPLICATE_ADDRESS_DETECTION_SECONDS = 10
 IP_INTERFACE_SECONDS = 40
 OTHER_IP_INTERFACE_SECONDS = 5
@@ -1516,32 +1520,60 @@ class WindowsUtils(base.BaseOSUtils):
     @staticmethod
     def _enable_router_discovery(name):
         conn = wmi.WMI(moniker='//./root/standardcimv2')
-        for net_interface in conn.MSFT_NetIPInterface(
-                InterfaceAlias=name, AddressFamily=AF_INET6):
-            if net_interface.RouterDiscovery == ROUTER_DISCOVERY_DISABLED:
-                LOG.info("Enabling IPv6 router discovery on adapter \"%s\"",
-                         name)
+        for retry_count in range(ROUTER_DISCOVERY_RETRY_COUNT + 1):
+            # The new query shows if Windows has the value
+            net_interfaces = [
+                net_interface for net_interface in conn.MSFT_NetIPInterface(
+                    InterfaceAlias=name, AddressFamily=AF_INET6)
+                if net_interface.RouterDiscovery == ROUTER_DISCOVERY_DISABLED]
+            if not net_interfaces:
+                return
+            if retry_count == ROUTER_DISCOVERY_RETRY_COUNT:
+                raise exception.CloudbaseInitException(
+                    'Cannot enable IPv6 router discovery on adapter "%s"' %
+                    name)
+            if retry_count:
+                time.sleep(1)
+            LOG.info("Enabling IPv6 router discovery on adapter \"%s\"", name)
+            for net_interface in net_interfaces:
                 net_interface.RouterDiscovery = ROUTER_DISCOVERY_ENABLED
                 net_interface.put()
 
     @staticmethod
-    @retry_decorator.retry_decorator(max_retry_count=3)
-    def _set_router_discovery(net_interface, value):
-        net_interface.RouterDiscovery = value
-        net_interface.put()
+    def _send_router_solicitation(interface_index):
+        with socket.socket(socket.AF_INET6, socket.SOCK_RAW,
+                           socket.IPPROTO_ICMPV6) as sock:
+            # The routers ignore it with another hop limit
+            sock.setsockopt(
+                socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_IF,
+                            interface_index)
+            # Type, code, checksum (set by Windows) and a reserved field
+            sock.sendto(struct.pack("!BBHI", 133, 0, 0, 0),
+                        (ALL_ROUTERS_ADDRESS, 0, 0, interface_index))
 
-    @staticmethod
-    def _solicit_routers(name):
-        """Ask the routers for the default route and the addresses now.
+    def _solicit_routers(self, conn, name):
+        """Ask the routers for the default route, if there is none.
 
-        Windows does this only when router discovery is enabled. The next
-        advertisement without it can be minutes away.
+        Without it, the next advertisement can be minutes away.
         """
-        conn = wmi.WMI(moniker='//./root/standardcimv2')
-        for net_interface in conn.MSFT_NetIPInterface(
-                InterfaceAlias=name, AddressFamily=AF_INET6):
-            for value in (ROUTER_DISCOVERY_DISABLED, ROUTER_DISCOVERY_ENABLED):
-                WindowsUtils._set_router_discovery(net_interface, value)
+        for _ in range(ROUTER_SOLICITATION_COUNT):
+            if self._get_default_gateways(conn, name, AF_INET6):
+                return
+            try:
+                for net_interface in conn.MSFT_NetIPInterface(
+                        InterfaceAlias=name, AddressFamily=AF_INET6):
+                    self._send_router_solicitation(
+                        net_interface.InterfaceIndex)
+            except OSError as ex:
+                # For example without the right to use a raw socket
+                LOG.warning("Cannot ask for an IPv6 router on adapter "
+                            "\"%(name)s\": %(err)s",
+                            {"name": name, "err": ex})
+                return
+            time.sleep(1)
+        if not self._get_default_gateways(conn, name, AF_INET6):
+            LOG.debug("No IPv6 router answered on adapter \"%s\"", name)
 
     def enable_dhcp(self, name, ip_version, old_addresses=(),
                     old_gateways=()):
@@ -1604,9 +1636,11 @@ class WindowsUtils(base.BaseOSUtils):
                     self._add_default_gateway(
                         conn, name, family, gateway, old_networks)
             raise
-        if ip_version == 6:
-            # The default route of the router is gone after the change
-            self._solicit_routers(name)
+        if ip_version == 6 and any(netaddr.IPAddress(gateway).is_link_local()
+                                   for gateway in old_gateways):
+            # Windows has only one route for a router and a static gateway
+            # with the same address, so it is gone now
+            self._solicit_routers(conn, name)
 
     def reset_dns_nameservers(self, name, ip_version, old_nameservers=None):
         """Use the DNS servers of DHCP and of the routers again.

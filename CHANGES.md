@@ -254,9 +254,6 @@ Thanks to their authors.
   before that, it is a new first boot, so addresses that were added by hand are removed. If you add an IPv4
   address while DHCP could not be enabled, the address of the image stays too, in rare cases without its
   gateway.
-- A power cut in the moment when `network_apply_dhcp` restarts IPv6 router discovery can leave it disabled,
-  if the metadata is changed to one without automatic IPv6 or DHCPv6 before the next boot. Enable it with
-  `Set-NetIPInterface -InterfaceAlias "<name>" -AddressFamily IPv6 -RouterDiscovery Enabled`.
 - Without an instance id in the metadata, `network_apply_dhcp` and `network_remove_missing_ip_version`
   have no effect, because this program can not tell which boot is the first one. There is a warning in
   the log.
