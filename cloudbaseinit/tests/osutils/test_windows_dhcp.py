@@ -134,6 +134,8 @@ class FakeWindows(object):
         self.changes = []
         self.power_cut = None
         self.interfaces = {}
+        # The address families that are disabled on the adapter
+        self.disabled = set()
         self.router_discovery = 1
         for family in (2, 23):
             interface = FakeObject(
@@ -230,6 +232,8 @@ class FakeWindows(object):
             self._remove_lease(family)
 
     def get_interfaces(self, InterfaceAlias, AddressFamily):
+        if AddressFamily in self.disabled:
+            return []
         interface = self.interfaces[AddressFamily]
         interface.Dhcp = self._enabled[AddressFamily]
         interface.RouterDiscovery = self.router_discovery
@@ -490,6 +494,15 @@ class TestDefaults(DHCPTestCase):
         self._boot(ONLY_STATIC6)
         self.assertEqual(IMAGE, self._windows.show(4))
 
+    def test_update_stops_at_the_first_error(self):
+        self._set_option("network_config_update", "on_change")
+        self._boot(STATIC_BOTH)
+        self._windows.failures = [("create", "192.0.2.11")]
+        self._boot(STATIC_BOTH.replace(".10", ".11").replace(
+            "::10", "::11").replace(".53", ".54"), success=False)
+        self._assert_network(
+            ON_STATIC, (False, ["2001:db8::10/64"], ["2001:db8::1"], []))
+
     def test_dhcp_is_enabled_again(self):
         # The old way is used if the other one is not possible
         self._set_option("network_config_update", "on_change")
@@ -557,6 +570,12 @@ class TestFirstBoot(DHCPTestCase):
         self._boot(DHCP4)
         self._assert_network(ON_DHCP)
 
+    def test_no_instance_id(self):
+        self._set_image()
+        output = self._boot(DHCP4, instance_id=None)
+        self.assertEqual(IMAGE, self._windows.show(4))
+        self.assertTrue(any("no instance id" in line for line in output))
+
     def test_two_dhcp_entries(self):
         output = self._boot(NOCLOUD_DHCP4.replace("- type: dhcp4\n", """\
 - type: dhcp6
@@ -565,6 +584,109 @@ class TestFirstBoot(DHCPTestCase):
 """))
         self.assertFalse(any("static address too" in line for line in output))
         self.assertEqual(["2001:db8::55"], self._windows.show(6)[3])
+
+    def test_ip_version_is_disabled(self):
+        for family, network in ((23, ON_DHCP[:3] + (["192.0.2.54"],)),
+                                (2, IMAGE)):
+            self._set_image()
+            self._windows.disabled = {family}
+            self._sleep.reset_mock()
+            output = self._boot(NOCLOUD_DHCP_BOTH, "id%d" % family)
+            self.assertEqual(network, self._windows.show(4))
+            self.assertTrue(any("is disabled" in line for line in output))
+            self.assertEqual([mock.call(1)] * 5, self._sleep.mock_calls)
+
+    def test_ip_interface_appears_late(self):
+        self._set_image()
+        for seconds, appears in ((3, {23}), (20, {2, 23})):
+            self._windows.disabled = set(appears)
+            calls = iter(range(200))
+
+            def sleep(_):
+                if next(calls) == seconds:
+                    self._windows.disabled.clear()
+
+            self._sleep.side_effect = sleep
+            self._boot(NOCLOUD_DHCP_BOTH, "id%d" % seconds)
+            self._assert_network(ON_DHCP[:3] + (["192.0.2.54"],),
+                                 ON_DHCP6[:3] + (["2001:db8::54"],))
+
+    def test_no_ip_interface(self):
+        self._windows.disabled = {2, 23}
+        self._boot(DHCP4, success=False)
+        self._windows.disabled.clear()
+        self._set_image()
+        self._boot(DHCP4)
+        self._assert_network(ON_DHCP)
+
+    def _fail_ipv6(self, network):
+        """Boot with an IPv6 image, and without a way to DHCP for IPv6."""
+        self._windows.set_static(6, ["2001:db8:9::9/64"], "2001:db8:9::1")
+        self._windows.failures = [("dhcp", 23, 1)]
+        self._boot(network, success=False)
+
+    def test_other_ip_version_fails(self):
+        self._set_image()
+        self._fail_ipv6(NOCLOUD_DHCP_BOTH)
+        self.assertEqual(ON_DHCP[:3] + (["192.0.2.54"],),
+                         self._windows.show(4))
+        self._windows.failures = []
+        self._boot(NOCLOUD_DHCP_BOTH)
+        self._assert_network(ON_DHCP[:3] + (["192.0.2.54"],),
+                             ON_DHCP6[:3] + (["2001:db8::54"],))
+
+    def test_remove_fails(self):
+        self._set_image()
+        self._windows.failures = [("delete", "198.51.100.9")]
+        self._boot(DHCP4, success=False)
+        self.assertEqual(IMAGE[:2], self._windows.show(4)[:2])
+        self._windows.failures = []
+        self._boot(DHCP4)
+        self._assert_network(ON_DHCP)
+
+    def test_address_added_by_hand_before_retry(self):
+        self._fail_ipv6(STATIC_AUTO6)
+        self._windows._add_address(2, "192.0.2.99/24", MANUAL)
+        self._boot(STATIC_AUTO6, success=False)
+        self._windows._add_address(23, "2001:db8::99/64", MANUAL)
+        self._windows.failures = []
+        output = self._boot(STATIC_AUTO6)
+        self.assertEqual(["192.0.2.10/24", "192.0.2.99/24"],
+                         self._windows.show(4)[1])
+        self.assertEqual(["2001:db8::99/64"], self._windows.show(6)[1])
+        self.assertTrue(any("added by hand" in line for line in output))
+
+    def test_new_metadata_before_retry(self):
+        self._fail_ipv6(STATIC_AUTO6)
+        self._windows.failures = []
+        self._boot(STATIC_AUTO6.replace("192.0.2.10", "192.0.2.11"))
+        self._assert_network(
+            (False, ["192.0.2.11/24"], ["192.0.2.1"], ["192.0.2.53"]))
+
+    def test_power_cut_at_retry(self):
+        self._set_image()
+        self._fail_ipv6(NOCLOUD_DHCP_BOTH)
+        self._windows.failures = []
+        self._windows.changes.clear()
+        self._boot(NOCLOUD_DHCP_BOTH)
+        network = [self._windows.show(4), self._windows.show(6)]
+        steps = len(self._windows.changes)
+        self.assertGreater(steps, 3)
+        for step in range(steps):
+            with self.subTest(step=step):
+                instance_id = "step%d" % step
+                self._set_image()
+                self._windows.set_static(6, ["2001:db8:9::9/64"])
+                self._windows.failures = [("dhcp", 23, 1)]
+                self._boot(NOCLOUD_DHCP_BOTH, instance_id, success=False)
+                self._windows.failures = []
+                self._windows.changes.clear()
+                self._windows.power_cut = step
+                self.assertRaises(PowerCut, self._boot, NOCLOUD_DHCP_BOTH,
+                                  instance_id=instance_id)
+                self._windows.power_cut = None
+                self._boot(NOCLOUD_DHCP_BOTH, instance_id)
+                self._assert_network(*network)
 
     def test_router_discovery_is_tried_again(self):
         self._windows.set_static(6, ["2001:db8:9::9/64"])
@@ -650,6 +772,16 @@ class TestRemoveMissingIPVersion(DHCPTestCase):
         self._boot("auto eth1\niface eth1 inet dhcp\n")
         self._boot("auto lo\niface lo inet loopback\n", instance_id="id2")
         self.assertEqual([], self._get_network_changes())
+
+    def test_address_added_by_hand_before_retry(self):
+        self._set_image()
+        self._osutils.execute_system32_process = mock.Mock(
+            side_effect=ValueError)
+        self._boot(ONLY_STATIC6, success=False)
+        self._windows._add_address(2, "192.0.2.99/24", MANUAL)
+        self._osutils.execute_system32_process = self._windows.netsh
+        self._boot(ONLY_STATIC6)
+        self.assertEqual(["192.0.2.99/24"], self._windows.show(4)[1])
 
     def test_later_boot(self):
         self._set_option("network_config_update", "on_change")
@@ -805,6 +937,44 @@ class TestUpdate(DHCPTestCase):
             self._boot(DHCP4)
             self._assert_network(ON_DHCP)
 
+    def test_other_ip_version_fails(self):
+        self._boot(STATIC_BOTH)
+        self._windows.failures = [("dhcp", 23, 1)]
+        for _ in range(2):
+            self._boot(DHCP_BOTH, success=False)
+            self._assert_network(
+                ON_DHCP, (False, ["2001:db8::10/64"], ["2001:db8::1"], []))
+        self._windows.failures = []
+        self._boot(DHCP_BOTH)
+        self._assert_network(ON_DHCP)
+
+    def test_ip_version_is_disabled(self):
+        self._boot(STATIC)
+        self._windows.disabled = {23}
+        network = NOCLOUD_DHCP_BOTH.replace("192.0.2.54", "192.0.2.53")
+        for _ in range(2):
+            self._sleep.reset_mock()
+            output = self._boot(network)
+            self.assertEqual(ON_DHCP[:3] + (["192.0.2.53"],),
+                             self._windows.show(4))
+            self.assertTrue(any("is disabled" in line for line in output))
+            self.assertEqual([mock.call(1)] * 5, self._sleep.mock_calls)
+        self.assertEqual([], self._boot_changes(network))
+
+        self._windows.disabled = set()
+        self._boot(network)
+        self._assert_network(ON_DHCP[:3] + (["192.0.2.53"],),
+                             ON_DHCP6[:3] + (["2001:db8::54"],))
+        self.assertEqual([], self._boot_changes(network))
+
+    def test_disabled_ip_version_keeps_its_old_config(self):
+        self._boot(ONLY_STATIC6)
+        self._windows.disabled = {23}
+        self._boot(DHCP_BOTH)
+        self._windows.disabled = set()
+        self._boot(DHCP_BOTH)
+        self._assert_network(ON_DHCP)
+
     def _test_power_cut(self, first, second, expected):
         self._boot(first)
         self._windows.changes.clear()
@@ -834,6 +1004,10 @@ class TestUpdate(DHCPTestCase):
 
     def test_power_cut_dhcp_to_static(self):
         self._test_power_cut(DHCP4, STATIC, [ON_STATIC, ON_DHCP6])
+
+    def test_power_cut_with_disabled_ip_version(self):
+        self._windows.disabled = {23}
+        self._test_power_cut(STATIC, DHCP_BOTH, [ON_DHCP, ON_DHCP6])
 
     def _cut(self, network, change):
         """Cut the power right after a change"""

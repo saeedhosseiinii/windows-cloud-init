@@ -60,6 +60,8 @@ PREFIX_ORIGIN_MANUAL = 1
 ROUTER_DISCOVERY_DISABLED = 0
 ROUTER_DISCOVERY_ENABLED = 1
 DUPLICATE_ADDRESS_DETECTION_SECONDS = 10
+IP_INTERFACE_SECONDS = 40
+OTHER_IP_INTERFACE_SECONDS = 5
 UNICAST = 1
 MANUAL = 1
 PREFERRED_ADDR = 4
@@ -1404,6 +1406,30 @@ class WindowsUtils(base.BaseOSUtils):
             raise exception.CloudbaseInitException(
                 'Changing a network adapter to DHCP requires Windows 8 / '
                 'Windows Server 2012 or above')
+
+    def has_ip_interface(self, name, ip_version):
+        """Check if an IP version is enabled on a network adapter.
+
+        Windows creates the IP interfaces of a new adapter a moment later, so
+        wait for them. If only the other IP version is there, this one is
+        disabled on the adapter and the wait is short.
+        """
+        conn = wmi.WMI(moniker='//./root/standardcimv2')
+        family, other_family = (
+            (AF_INET6, AF_INET) if ip_version == 6 else (AF_INET, AF_INET6))
+        other_seconds = 0
+        for _ in range(IP_INTERFACE_SECONDS):
+            if len(conn.MSFT_NetIPInterface(
+                    InterfaceAlias=name, AddressFamily=family)):
+                return True
+            if len(conn.MSFT_NetIPInterface(
+                    InterfaceAlias=name, AddressFamily=other_family)):
+                other_seconds += 1
+                if other_seconds > OTHER_IP_INTERFACE_SECONDS:
+                    return False
+            time.sleep(1)
+        raise exception.ItemNotFoundException(
+            'Network interface with name "%s" not found' % name)
 
     @staticmethod
     def _get_manual_addresses(conn, name, family):

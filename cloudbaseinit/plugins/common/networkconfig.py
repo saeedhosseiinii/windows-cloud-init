@@ -36,6 +36,8 @@ LOG = oslo_logging.getLogger(__name__)
 APPLIED_CONFIG_NAME = "NetworkConfig"
 # Added to the applied config if `network_apply_dhcp` was enabled
 DHCP_APPLIED = "dhcp_applied"
+# What the first boot already did, if it has to be tried again
+FIRST_BOOT_NAME = "NetworkFirstBoot"
 
 # Mandatory network details are marked with True. And
 # if the key is a tuple, then at least one field must exist.
@@ -487,13 +489,13 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 return name
 
     @staticmethod
-    def _save_applied_config(osutils, instance_id, config):
+    def _save_applied_config(osutils, instance_id, config,
+                             name=APPLIED_CONFIG_NAME):
         # After a power failure, the saved config must not be newer than the
         # network configuration of the system, and the start of an update must
         # not be forgotten
         osutils.flush_registry()
-        osutils.set_config_value(APPLIED_CONFIG_NAME, json.dumps(config),
-                                 instance_id)
+        osutils.set_config_value(name, json.dumps(config), instance_id)
         osutils.flush_registry()
 
     def _save_present_adapters(self, osutils, instance_id, config):
@@ -545,7 +547,19 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                        name, ip_version))
 
     @staticmethod
+    def _has_ip_interface(osutils, name, ip_version):
+        if osutils.has_ip_interface(name, ip_version):
+            return True
+        LOG.warning('DHCP is not enabled for IPv%(ip_version)s on network '
+                    'adapter "%(name)s", because this IP version is disabled '
+                    'on it', {"ip_version": ip_version, "name": name})
+        return False
+
+    @staticmethod
     def _update_adapter(osutils, name, config, old_configs, dhcp_versions):
+        """Apply a config, return the IP versions that the adapter lacks."""
+        skipped = []
+        failed = []
         LOG.info("Updating network adapter \"%(name)s\": %(config)s",
                  {"name": name, "config": config})
         for ip_version in (4, 6):
@@ -559,18 +573,35 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                                  for address in value["addresses"]]
                 old_gateways = [value["gateway"] for value in old
                                 if value["gateway"]]
-                if _is_dhcp(new):
-                    osutils.enable_dhcp(
-                        name, ip_version, old_addresses, old_gateways)
-                elif new["addresses"] or old_addresses:
-                    osutils.update_static_network_config(
-                        name, new["addresses"], new["gateway"],
-                        old_addresses, old_gateways,
-                        restore_dhcp=ip_version in dhcp_versions)
-        if config["dns"] and any(old_config["dns"] != config["dns"]
-                                 for old_config in old_configs):
-            osutils.set_dns_nameservers(name, config["dns"])
-        for ip_version in (4, 6):
+                try:
+                    if _is_dhcp(new):
+                        if NetworkConfigPlugin._has_ip_interface(
+                                osutils, name, ip_version):
+                            osutils.enable_dhcp(
+                                name, ip_version, old_addresses, old_gateways)
+                        else:
+                            skipped.append(ip_version)
+                    elif new["addresses"] or old_addresses:
+                        osutils.update_static_network_config(
+                            name, new["addresses"], new["gateway"],
+                            old_addresses, old_gateways,
+                            restore_dhcp=ip_version in dhcp_versions)
+                except Exception as ex:
+                    if not CONF.network_apply_dhcp:
+                        raise
+                    LOG.exception(ex)
+                    failed.append(ip_version)
+        # An IP version that was not changed keeps its DNS servers
+        ip_versions = [ip_version for ip_version in (4, 6)
+                       if ip_version not in failed + skipped]
+        nameservers, *replaced_nameservers = [
+            [nameserver for nameserver in dns_config["dns"]
+             if (6 if netaddr.valid_ipv6(nameserver) else 4) in ip_versions]
+            for dns_config in [config] + old_configs]
+        if nameservers and any(value != nameservers
+                               for value in replaced_nameservers):
+            osutils.set_dns_nameservers(name, nameservers)
+        for ip_version in ip_versions:
             old_nameservers = [
                 nameserver for old_config in old_configs for nameserver in
                 _get_nameservers(old_config["dns"], ip_version)]
@@ -578,6 +609,10 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                     not _get_nameservers(config["dns"], ip_version)):
                 osutils.reset_dns_nameservers(
                     name, ip_version, old_nameservers)
+        if failed:
+            raise exception.CloudbaseInitException(
+                "These IP versions could not be updated: %s" % failed)
+        return skipped
 
     def is_update_enabled(self):
         return (CONF.network_config_update ==
@@ -660,13 +695,21 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 applied, pending=pending, dhcp=dhcp_versions)
             self._save_applied_config(osutils, instance_id, saved_config)
             try:
-                self._update_adapter(
+                skipped = self._update_adapter(
                     osutils, name, adapter_config, old_configs,
                     dhcp_versions)
             except Exception as ex:
                 LOG.exception(ex)
                 failed_adapters.append(adapter)
             else:
+                for ip_version in skipped:
+                    # Tried again on the next boot
+                    adapter_config["ipv%d" % ip_version] = applied[
+                        "ipv%d" % ip_version]
+                    adapter_config["dns"] = [
+                        nameserver for nameserver in adapter_config["dns"]
+                        if netaddr.valid_ipv6(nameserver) != (ip_version == 6)
+                    ] + _get_nameservers(applied["dns"], ip_version)
                 saved_config[adapter] = adapter_config
                 self._save_applied_config(osutils, instance_id, saved_config)
 
@@ -677,45 +720,103 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 ", ".join(failed_adapters))
         return False
 
-    def _apply_first_boot_options(self, osutils, config):
+    def _apply_first_boot_option(self, osutils, instance_id, progress,
+                                 adapter, name, ip_version):
+        """Change one IP version, and return the DNS servers to set for it."""
+        adapter_config = progress["config"][adapter]
+        family = "ipv%d" % ip_version
+        has_dhcp = (_is_dhcp(adapter_config[family]) and
+                    CONF.network_apply_dhcp)
+        if not has_dhcp and (adapter_config[family] or
+                             not CONF.network_remove_missing_ip_version):
+            return []
+        if has_dhcp and not self._has_ip_interface(osutils, name, ip_version):
+            return []
+
+        if [adapter, family] not in progress["removed"]:
+            LOG.info('Removing the static IPv%(ip_version)s configuration of '
+                     'the image from network adapter "%(name)s"',
+                     {"ip_version": ip_version, "name": name})
+            osutils.remove_manual_network_config(name, ip_version)
+            progress["removed"].append([adapter, family])
+            self._save_applied_config(
+                osutils, instance_id, progress, FIRST_BOOT_NAME)
+        elif self._is_set_by_hand(osutils, name, ip_version, []):
+            LOG.warning('IPv%(ip_version)s is not changed on network adapter '
+                        '"%(name)s", because an address was added by hand',
+                        {"ip_version": ip_version, "name": name})
+            return []
+
+        if has_dhcp:
+            LOG.info('Enabling DHCP for IPv%(ip_version)s on network adapter '
+                     '"%(name)s"', {"ip_version": ip_version, "name": name})
+            osutils.enable_dhcp(name, ip_version)
+        nameservers = _get_nameservers(adapter_config["dns"], ip_version)
+        if not nameservers:
+            osutils.reset_dns_nameservers(name, ip_version)
+        return nameservers if has_dhcp else []
+
+    def _apply_first_boot_options(self, osutils, instance_id, progress):
         """Remove the configuration of the image that is not in the metadata.
 
-        :param config: The configuration with the DHCP entries.
+        :param progress: The configuration with the DHCP entries, and the IP
+                         versions of it that were already removed. An address
+                         that is there after that was added by the user.
         """
-        for adapter, adapter_config in config.items():
+        failed = []
+        for adapter in progress["config"]:
             name = self._find_adapter_name(osutils, adapter)
             if not name:
                 LOG.warning('Network adapter "%s" not found', adapter)
                 continue
 
-            has_dhcp = False
+            nameservers = []
             for ip_version in (4, 6):
-                family_config = adapter_config["ipv%d" % ip_version]
-                if _is_dhcp(family_config) and CONF.network_apply_dhcp:
-                    LOG.info('Enabling DHCP for IPv%(ip_version)s on network '
-                             'adapter "%(name)s"',
-                             {"ip_version": ip_version, "name": name})
-                    osutils.remove_manual_network_config(name, ip_version)
-                    osutils.enable_dhcp(name, ip_version)
-                    has_dhcp = True
-                elif (not family_config and
-                        CONF.network_remove_missing_ip_version):
-                    LOG.info('Removing the static IPv%(ip_version)s '
-                             'configuration of network adapter "%(name)s", '
-                             'it is not in the metadata',
-                             {"ip_version": ip_version, "name": name})
-                    osutils.remove_manual_network_config(name, ip_version)
-                else:
-                    continue
-                if not _get_nameservers(adapter_config["dns"], ip_version):
-                    osutils.reset_dns_nameservers(name, ip_version)
-            if has_dhcp and adapter_config["dns"]:
-                osutils.set_dns_nameservers(name, adapter_config["dns"])
+                try:
+                    nameservers += self._apply_first_boot_option(
+                        osutils, instance_id, progress, adapter, name,
+                        ip_version)
+                except Exception as ex:
+                    LOG.exception(ex)
+                    failed.append("%s (IPv%d)" % (name, ip_version))
+            if nameservers:
+                try:
+                    osutils.set_dns_nameservers(name, nameservers)
+                except Exception as ex:
+                    LOG.exception(ex)
+                    failed.append("%s (DNS)" % name)
+        if failed:
+            raise exception.CloudbaseInitException(
+                "These network adapters could not be configured, it is tried "
+                "again on the next boot: %s" % ", ".join(failed))
+
+    def _execute_first_boot(self, service, instance_id):
+        osutils = osutils_factory.get_os_utils()
+        result = plugin_base.PLUGIN_EXECUTION_DONE, False
+        progress = osutils.get_config_value(FIRST_BOOT_NAME, instance_id)
+        progress = json.loads(progress) if progress else {}
+        if not progress or progress["config"] != self._get_config(
+                service, include_dhcp=True):
+            result = self._execute(service)
+            progress = {
+                "config": self._get_config(service, include_dhcp=True),
+                "removed": []}
+            if not progress["config"]:
+                return result
+            # The static addresses are not set again if the rest fails
+            self._save_applied_config(
+                osutils, instance_id, progress, FIRST_BOOT_NAME)
+        self._apply_first_boot_options(osutils, instance_id, progress)
+        return result
 
     def execute(self, service, shared_data):
         has_first_boot_options = (CONF.network_apply_dhcp or
                                   CONF.network_remove_missing_ip_version)
         instance_id = shared_data.get(plugin_constant.SHARED_DATA_INSTANCE_ID)
+        if has_first_boot_options and not instance_id:
+            LOG.warning("network_apply_dhcp and "
+                        "network_remove_missing_ip_version have no effect, "
+                        "the metadata has no instance id")
         if (has_first_boot_options and self.is_update_enabled() and
                 instance_id and
                 osutils_factory.get_os_utils().get_config_value(
@@ -727,13 +828,11 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 return (plugin_base.PLUGIN_EXECUTION_DONE,
                         self.update(service, shared_data))
 
-        result = self._execute(service)
-        if (has_first_boot_options and shared_data.get(
+        if (has_first_boot_options and instance_id and shared_data.get(
                 plugin_constant.SHARED_DATA_FIRST_EXECUTION)):
-            config = self._get_config(service, include_dhcp=True)
-            if config:
-                self._apply_first_boot_options(
-                    osutils_factory.get_os_utils(), config)
+            result = self._execute_first_boot(service, instance_id)
+        else:
+            result = self._execute(service)
         if self.is_update_enabled():
             try:
                 config = self._get_config(service)

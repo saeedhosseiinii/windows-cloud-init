@@ -137,6 +137,9 @@ class BaseOSUtils(object):
     def set_dns_nameservers(self, name, dnsnameservers):
         raise NotImplementedError()
 
+    def has_ip_interface(self, name, ip_version):
+        raise NotImplementedError()
+
     def get_manual_addresses(self, name, ip_version):
         raise NotImplementedError()
 

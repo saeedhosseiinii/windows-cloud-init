@@ -887,34 +887,35 @@ class TestNetworkAdapterOrder(unittest.TestCase):
             "Ethernet 2", ["10.0.0.3/24"], None, ["10.0.0.2/24"], [],
             restore_dhcp=False)
 
+    FIRST_BOOT = {constants.SHARED_DATA_INSTANCE_ID: "id",
+                  constants.SHARED_DATA_FIRST_EXECUTION: True}
+
     @testutils.ConfPatcher("network_adapter_order", "pci_location")
     @testutils.ConfPatcher("network_apply_dhcp", True)
     def test_dhcp_uses_the_same_order(self):
+        self._osutils.get_config_value.return_value = None
         self._service.get_network_details.return_value = debiface.parse(
             "iface eth0 inet static\n address 10.0.0.2\n"
             " netmask 255.255.255.0\niface eth1 inet dhcp\n")
         with testutils.LogSnatcher("cloudbaseinit.plugins.common."
                                    "networkconfig"):
-            self._plugin.execute(self._service, {
-                constants.SHARED_DATA_FIRST_EXECUTION: True})
+            self._plugin.execute(self._service, self.FIRST_BOOT)
         self._osutils.enable_dhcp.assert_called_once_with("Ethernet", 4)
 
-    def _execute_v2(self, links, dynamic_networks, networks=()):
-        self._service.get_network_details_v2.return_value = (
-            network_model.NetworkDetailsV2(
-                links=[network_model.Link(
-                    id=name, name=name, type=link_type, enabled=True,
-                    mac_address=mac, mtu=None, bond=mock.Mock(),
-                    vlan_link=None, vlan_id=None)
-                    for name, link_type, mac in links],
-                networks=networks, services=[],
-                dynamic_networks=dynamic_networks))
-        self._osutils.set_static_network_config.return_value = False
+    @testutils.ConfPatcher("network_apply_dhcp", True)
+    def test_dhcp_with_an_adapter_that_fails(self):
+        self._osutils.get_config_value.return_value = None
+        self._osutils.enable_dhcp.side_effect = [ValueError, None]
+        self._service.get_network_details.return_value = debiface.parse(
+            "iface eth0 inet dhcp\niface eth1 inet dhcp\n")
         with testutils.LogSnatcher("cloudbaseinit.plugins.common."
-                                   "networkconfig") as snatcher:
-            self._plugin.execute(self._service, {
-                constants.SHARED_DATA_FIRST_EXECUTION: True})
-        return snatcher.output
+                                   "networkconfig"):
+            self.assertRaises(
+                exception.CloudbaseInitException, self._plugin.execute,
+                self._service, self.FIRST_BOOT)
+        self.assertEqual([mock.call("Ethernet", 4),
+                          mock.call("Ethernet 2", 4)],
+                         self._osutils.enable_dhcp.mock_calls)
 
     @testutils.ConfPatcher("network_apply_dhcp", True)
     def test_dhcp_with_dns_of_another_adapter(self):
@@ -928,6 +929,23 @@ class TestNetworkAdapterOrder(unittest.TestCase):
         config = self._plugin._get_config(self._service)
         self.assertEqual(["192.0.2.53"], config["ethernet"]["dns"])
         self.assertEqual([], config["ethernet 2"]["dns"])
+
+    def _execute_v2(self, links, dynamic_networks, networks=()):
+        self._osutils.get_config_value.return_value = None
+        self._service.get_network_details_v2.return_value = (
+            network_model.NetworkDetailsV2(
+                links=[network_model.Link(
+                    id=name, name=name, type=link_type, enabled=True,
+                    mac_address=mac, mtu=None, bond=mock.Mock(),
+                    vlan_link=None, vlan_id=None)
+                    for name, link_type, mac in links],
+                networks=networks, services=[],
+                dynamic_networks=dynamic_networks))
+        self._osutils.set_static_network_config.return_value = False
+        with testutils.LogSnatcher("cloudbaseinit.plugins.common."
+                                   "networkconfig") as snatcher:
+            self._plugin.execute(self._service, self.FIRST_BOOT)
+        return snatcher.output
 
     @testutils.ConfPatcher("network_apply_dhcp", True)
     @testutils.ConfPatcher("network_remove_missing_ip_version", True)
