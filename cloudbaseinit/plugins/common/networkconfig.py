@@ -402,7 +402,7 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         adapter_config = config.setdefault(
             adapter, {"ipv4": None, "ipv6": None, "dns": []})
         family = "ipv%d" % ip_version
-        if adapter_config[family]:
+        if adapter_config[family] and not _is_dhcp(adapter_config[family]):
             LOG.warning("Ignoring DHCP for IPv%(ip_version)s on adapter "
                         "\"%(name)s\", it has a static address too",
                         {"ip_version": ip_version, "name": adapter})
@@ -449,8 +449,10 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 for net in details.dynamic_networks:
                     self._add_dhcp_to_config(
                         config, adapters.get(net.link, net.link.lower()),
-                        net.ip_version, net.dns_nameservers or
-                        default_nameservers[net.ip_version])
+                        net.ip_version,
+                        default_nameservers[net.ip_version]
+                        if net.dns_nameservers is None
+                        else net.dns_nameservers)
             return config
 
         details = service.get_network_details()

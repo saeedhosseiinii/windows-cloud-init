@@ -520,7 +520,7 @@ class TestBaseOpenStackService(unittest.TestCase):
             "links": [], "networks": [
                 {"type": "ipv4_dhcp", "link": "tap0",
                  "services": [{"type": "dns", "address": "192.0.2.53"}]},
-                {"type": "ipv6_slaac", "link": "tap0"},
+                {"type": "ipv6_slaac", "link": "tap0", "services": None},
                 {"type": "ipv6_dhcp", "link": "tap1"},
                 {"type": "ipv6_dhcpv6-stateful", "link": "tap2"},
                 {"type": "ipv6_dhcpv6-stateless", "link": "tap3"},
@@ -528,8 +528,8 @@ class TestBaseOpenStackService(unittest.TestCase):
         details = self._service.get_network_details_v2()
         self.assertEqual([], details.networks)
         self.assertEqual(
-            [("tap0", 4, ["192.0.2.53"]), ("tap0", 6, []), ("tap1", 6, []),
-             ("tap2", 6, []), ("tap3", 6, [])],
+            [("tap0", 4, ["192.0.2.53"]), ("tap0", 6, None),
+             ("tap1", 6, None), ("tap2", 6, None), ("tap3", 6, None)],
             [tuple(net) for net in details.dynamic_networks])
 
     def test_get_network_details_v2_invalid_bond_type(self):

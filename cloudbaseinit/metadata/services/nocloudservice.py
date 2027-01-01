@@ -74,7 +74,8 @@ class NoCloudNetworkConfigV1Parser(object):
             network_model.DynamicNetwork(
                 link=link_name,
                 ip_version=self.DYNAMIC_SUBNET_TYPES[subnet["type"]],
-                dns_nameservers=_get_list(subnet.get("dns_nameservers")))
+                dns_nameservers=_get_list(
+                    subnet.get("dns_nameservers")) or None)
             for subnet in subnets
             if isinstance(subnet, dict) and
             subnet.get("type") in self.DYNAMIC_SUBNET_TYPES)

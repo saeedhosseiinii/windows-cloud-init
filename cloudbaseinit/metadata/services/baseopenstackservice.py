@@ -236,7 +236,7 @@ class BaseOpenStackService(base.BaseMetadataService):
                 link=network_data.get("link"),
                 ip_version=DYNAMIC_NETWORK_TYPES[network_data["type"]],
                 dns_nameservers=BaseOpenStackService._parse_dns_data(
-                    network_data.get("services", [])))
+                    network_data.get("services") or []) or None)
             for network_data in networks_data
             if network_data.get("type") in DYNAMIC_NETWORK_TYPES)
 

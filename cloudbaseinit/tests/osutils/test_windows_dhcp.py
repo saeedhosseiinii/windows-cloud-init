@@ -531,6 +531,15 @@ class TestFirstBoot(DHCPTestCase):
         self._boot(DHCP4)
         self._assert_network(ON_DHCP)
 
+    def test_two_dhcp_entries(self):
+        output = self._boot(NOCLOUD_DHCP4.replace("- type: dhcp4\n", """\
+- type: dhcp6
+      - type: ipv6_slaac
+        dns_nameservers: 2001:db8::55
+"""))
+        self.assertFalse(any("static address too" in line for line in output))
+        self.assertEqual(["2001:db8::55"], self._windows.show(6)[3])
+
     def test_dns_reset_fails(self):
         self._set_image()
         self._osutils.execute_system32_process = (

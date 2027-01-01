@@ -13,6 +13,8 @@
 #    under the License.
 #
 #    Modified by the windows-cloud-init contributors.
+#
+#    Modified by the windows-cloud-init contributors.
 
 import os
 import re
@@ -43,6 +45,12 @@ MAAS_BOND_LACP_RATE_FAST = "fast"
 
 MAAS_SUBNET_TYPE_STATIC = "static"
 MAAS_SUBNET_TYPE_MANUAL = "manual"
+# The IP version of every type without an address
+MAAS_DYNAMIC_SUBNET_TYPES = {
+    "dhcp": 4,
+    "dhcp4": 4,
+    "dhcp6": 6,
+}
 
 BOND_LACP_RATE_MAP = {
     MAAS_BOND_LACP_RATE_SLOW: network_model.BOND_LACP_RATE_SLOW,
@@ -249,6 +257,16 @@ class MaaSHttpService(base.BaseHTTPMetadataService):
         return link, networks
 
     @staticmethod
+    def _parse_dynamic_networks(config):
+        return tuple(
+            network_model.DynamicNetwork(
+                link=item.get("id"),
+                ip_version=MAAS_DYNAMIC_SUBNET_TYPES[subnet["type"]],
+                dns_nameservers=subnet.get("dns_nameservers") or None)
+            for item in config for subnet in item.get("subnets") or []
+            if subnet.get("type") in MAAS_DYNAMIC_SUBNET_TYPES)
+
+    @staticmethod
     def _parse_config_nameserver(config):
         return network_model.NameServerService(
             addresses=config.get("address", []),
@@ -316,5 +334,6 @@ class MaaSHttpService(base.BaseHTTPMetadataService):
         return network_model.NetworkDetailsV2(
             links=links,
             networks=networks,
-            services=services
+            services=services,
+            dynamic_networks=self._parse_dynamic_networks(config)
         )

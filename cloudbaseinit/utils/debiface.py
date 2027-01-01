@@ -187,7 +187,7 @@ def parse(data):
                                                (iface[DNSNS], None)):
                 if ip_version:
                     nic.dhcp[ip_version] = nameservers or []
-            if ip_versions[0]:
+            if ip_versions[0] and not (iface[ADDRESS] or iface[ADDRESS6]):
                 continue
         _add_nic(iface, nics)
 

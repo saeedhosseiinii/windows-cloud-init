@@ -917,6 +917,19 @@ class TestNetworkAdapterOrder(unittest.TestCase):
         return snatcher.output
 
     @testutils.ConfPatcher("network_apply_dhcp", True)
+    def test_dhcp_with_dns_of_another_adapter(self):
+        self._service.get_network_details_v2.return_value = (
+            nocloudservice.NoCloudNetworkConfigParser.parse({
+                "version": 2, "ethernets": {
+                    "Ethernet": {
+                        "addresses": ["10.0.0.2/24"],
+                        "nameservers": {"addresses": ["192.0.2.53"]}},
+                    "Ethernet 2": {"dhcp4": True}}}))
+        config = self._plugin._get_config(self._service)
+        self.assertEqual(["192.0.2.53"], config["ethernet"]["dns"])
+        self.assertEqual([], config["ethernet 2"]["dns"])
+
+    @testutils.ConfPatcher("network_apply_dhcp", True)
     @testutils.ConfPatcher("network_remove_missing_ip_version", True)
     def test_dhcp_and_static_address(self):
         output = self._execute_v2(

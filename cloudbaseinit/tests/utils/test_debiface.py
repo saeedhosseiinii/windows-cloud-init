@@ -256,3 +256,15 @@ class TestInterfacesParser(unittest.TestCase):
 
     def test_parse_inet6_dns_none(self):
         self._test_parse_inet6_dns(None, dns6="None")
+
+    def test_parse_dhcp_with_static_ipv6_commands(self):
+        nics = debiface.parse("""
+            iface eth0 inet dhcp
+                hwaddress ether 52:54:00:00:00:01
+                post-up ip -6 addr add 2001:db8::10/64 dev eth0
+        """)
+        self.assertEqual(
+            [("52:54:00:00:00:01", "2001:db8::10", "64", None),
+             ("52:54:00:00:00:01", None, None, {4: []})],
+            [(nic.mac, nic.address6, nic.netmask6, nic.dhcp)
+             for nic in nics])

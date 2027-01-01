@@ -158,6 +158,25 @@ class MaaSHttpServiceTest(unittest.TestCase):
             self._maasservice._metadata_version)
         self.assertEqual(mock_get_cache_data.return_value, response)
 
+    @mock.patch(
+        "cloudbaseinit.metadata.services.maasservice.MaaSHttpService"
+        "._get_network_data")
+    def test_get_network_details_v2_dynamic(self, mock_get_network_data):
+        mock_get_network_data.return_value = {
+            "version": 1, "config": [{
+                "type": "physical", "id": "eth0", "name": "eth0",
+                "subnets": [
+                    {"type": "dhcp"},
+                    {"type": "dhcp6", "dns_nameservers": ["2001:db8::53"]},
+                    {"type": "manual"}]},
+                {"type": "nameserver", "address": ["192.0.2.53"]}]}
+        details = self._maasservice.get_network_details_v2()
+        self.assertEqual([], details.networks)
+        self.assertEqual(
+            (network_model.DynamicNetwork("eth0", 4, None),
+             network_model.DynamicNetwork("eth0", 6, ["2001:db8::53"])),
+            details.dynamic_networks)
+
     def _get_network_data(self):
         return {
             "version": mock.sentinel.network_data_version,

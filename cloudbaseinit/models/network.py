@@ -138,6 +138,7 @@ DynamicNetwork = collections.namedtuple(
     [
         "link",
         "ip_version",
+        # None: the global ones of the metadata are used
         "dns_nameservers",
     ]
 )

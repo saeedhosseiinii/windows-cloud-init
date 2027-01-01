@@ -343,9 +343,9 @@ class TestNoCloudNetworkConfigV1Parser(unittest.TestCase):
                   name: eth2
             """))
         self.assertEqual(
-            (nm.DynamicNetwork("eth0", 4, []),
+            (nm.DynamicNetwork("eth0", 4, None),
              nm.DynamicNetwork("eth0", 6, ["2001:db8::53"]),
-             nm.DynamicNetwork("eth1", 6, [])), result.dynamic_networks)
+             nm.DynamicNetwork("eth1", 6, None)), result.dynamic_networks)
         self.assertEqual(["eth1"], [net.link for net in result.networks])
 
     def test_parse_subnets_no_address(self):
