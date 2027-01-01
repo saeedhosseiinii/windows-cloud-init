@@ -11,8 +11,8 @@
 # The Cloud-Init drive. "configdrive2" is the default type for Windows guests
 # and the only one that sends the password. The second service is only needed
 # for "citype: nocloud". Since version 1.3.0 it does not need the file names in
-# a [nocloud] section any more, not tested on a real Windows yet. If there is no
-# Cloud-Init drive, only the NTP and MTU plugins run.
+# a [nocloud] section any more. If there is no Cloud-Init drive, only the NTP and
+# MTU plugins run.
 metadata_services = cloudbaseinit.metadata.services.configdrive.ConfigDriveService,
                     cloudbaseinit.metadata.services.nocloudservice.NoCloudConfigDriveService
 
@@ -42,13 +42,13 @@ network_config_update = on_change
 # answers, the guest has no address until one answers, or until you set a static
 # address on the tab and restart. "configdrive2" has the DNS servers of the tab
 # only next to a static address, "citype: nocloud" has them always.
-# New in version 1.3.0 and not tested on a real Windows yet.
+# New in version 1.3.0.
 network_apply_dhcp = true
 
 # Remove the static address, gateway and DNS servers of the image if the tab has
 # only the other IP version, for example a guest with only IPv6. First boot
 # only. Enable it only if your image has such an address.
-# New in version 1.3.0 and not tested on a real Windows yet.
+# New in version 1.3.0.
 # network_remove_missing_ip_version = true
 
 # "configdrive2" has no MAC addresses, only eth0 for net0, eth1 for net1 and so
@@ -69,7 +69,6 @@ change_only_provided_settings = true
 
 # Bring new disks online. By default Windows Server keeps some new disks offline,
 # for example on a shared bus. A disk that is already offline stays offline.
-# Not tested on a real Windows yet.
 san_policy = OnlineAll
 
 # Write the result of the last execution to a JSON file, for other programs.

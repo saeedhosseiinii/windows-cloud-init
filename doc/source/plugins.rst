@@ -77,8 +77,6 @@ The same as text, with the path of the installation:
 
     cloudbase-init.exe --config-file "C:\Program Files\Cloudbase Solutions\Cloudbase-Init\conf\cloudbase-init.conf" --status
 
-The status file and `--status` were not tested on a real Windows yet.
-
 The exit code is 1 if the status is `error`, and 0 for every other status, also
 for `not started` if there is no file yet. After a restart of the system the
 file has the result of the previous execution until the service starts, so
@@ -370,7 +368,9 @@ They are read from the config drive (the `interfaces` file and the OpenStack
       set a static address in the metadata and restart.
     * DNS servers next to the DHCP entry are set. Without them, the servers of
       DHCP are used.
-    * IPv6 router discovery is enabled if it was disabled.
+    * IPv6 router discovery is enabled if it was disabled. After a change to
+      automatic IPv6 the routers are asked at once, so the guest does not wait
+      for the next advertisement.
     * An IP version without any entry in the metadata is not changed. If there
       is a static address and a DHCP entry for the same IP version, the static
       one is used.
@@ -402,9 +402,6 @@ a new instance id on the same machine is then handled like a later boot.
 Start the service once after the options are enabled, before the metadata
 changes. Without a saved network configuration, the next new instance id is a
 first boot.
-
-`network_apply_dhcp` and `network_remove_missing_ip_version` were not tested on
-a real Windows yet.
 
 Notes:
 

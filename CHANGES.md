@@ -37,15 +37,27 @@ Only on some versions:
 The other options and the kinds of user data were tested with earlier builds of this code, many of them only
 on Server 2022.
 
-**Version 1.3.0 was not tested on a real Windows yet.** What is new in it has only unit tests, with a
-simulated Windows for the network changes.
+**Version 1.3.0** on the same five versions of Windows, in English:
 
-**Not tested:** other languages, a logon with Remote Desktop, other hypervisors, physical computers, and the
-other platforms of Cloudbase-Init, for example OpenStack, Amazon EC2 and Azure. The passwords were checked with
-the logon function of Windows.
+- Clean install, upgrade from Cloudbase-Init 1.1.8 and from 1.2.0, with the new options off and then on, removal
+- Static address to DHCP, DHCPv6 and automatic IPv6, and back, also only one IP version, with a DHCP server
+  that gives the old address again, and without any DHCP server
+- Addresses that were added by hand stay, also after a new password in the metadata
+- First boot of an image with a static address: DHCP, automatic IPv6 and a guest with only IPv6
+- A static IPv6 address without a gateway
+- Own DNS servers next to DHCP, `citype: nocloud` with and without the `[nocloud]` file names
+- `san_policy`, `timezone`, a wrong `kms_host`, `status_file` and `--status`
+- 25 power cuts on each version just before, during and just after a change between a static address and DHCP,
+  with IPv4 and IPv6. In 56 of the 125 the change was not finished yet. The next boot always ended with the
+  right addresses
+- Two adapters with IPv4 and IPv6, a clone made with Sysprep, and `enable_user_if_disabled` with a password
 
-**Power cuts, not tested:** Windows 11, Server 2016, IPv6, two adapters, the short moment between the removal of
-the old address and the end of the change, a second cut or another new address before the next boot is
+**Not tested:** other languages with 1.3.0, a logon with Remote Desktop, other hypervisors, physical computers,
+and the other platforms of Cloudbase-Init, for example OpenStack, Amazon EC2 and Azure. `network_apply_dhcp`
+was tested with the drives of Proxmox VE and one adapter, not with the `network_data.json` of OpenStack. The
+passwords were checked with the logon function of Windows.
+
+**Power cuts, not tested:** two adapters, a second cut or another new address before the next boot is
 finished, and a real disk that loses its write cache.
 
 ## New in 1.3.0
@@ -62,7 +74,7 @@ The options are off by default. Without them the network code works as in 1.2.0.
 - **`citype: nocloud` of Proxmox VE** works without the three file names in the `[nocloud]` section.
   Proxmox VE 8.4 writes this drive without long names, so Windows shows `META_DATA` and not `meta-data`.
   Proxmox VE 9.3 writes it with them. If a configured name is not on the drive, the other form is tried
-  too. So a configuration with the three lines works with both. Not tested on a real Windows yet.
+  too. So a configuration with the three lines works with both.
 - **`timezone`** in a cloud-config, with names like `Europe/Berlin`. This worked before, but it was not
   documented.
 
@@ -73,9 +85,9 @@ These changes have an effect without any new option. The first two are new in 1.
 - **`san_policy`** works without a change of `plugins`. If the option is already in your configuration
   and had no effect, it is applied on the first start after the upgrade.
 - **A NoCloud drive of Proxmox VE** that was not found before, because the `[nocloud]` file names were
-  not set or had the other form, is found now if `NoCloudConfigDriveService` is in `metadata_services`. The first start after
-  the upgrade is then a first boot: the network and the password are set and the scripts are executed.
-  If only some of the three names were set, the other files are found now too.
+  not set or had the other form, is found now if `NoCloudConfigDriveService` is in `metadata_services`.
+  The first start after the upgrade is then a first boot: the network and the password are set and the
+  scripts are executed. If only some of the three names were set, the other files are found now too.
 - **HTTPS certificates of metadata services are checked now.** `https_allow_insecure` worked
   the wrong way round. With a private certificate, set `https_ca_bundle`, or
   `https_allow_insecure = true`.
@@ -229,8 +241,11 @@ Thanks to their authors.
 - The config drive of Proxmox VE (`configdrive2`) has the DNS servers of a Windows guest only next to a
   static address. With DHCP for all IP versions they are not on the drive. `citype: nocloud` has them.
 - DHCP entries are read from the config drive and from NoCloud, not from MaaS and OpenNebula.
-- With automatic IPv6, the DNS server of the router can be missing after a change from a static address.
-  It is there after one more restart.
+- Windows Server 2016 and 2022 do not use a DNS server that only the router announces (RDNSS), also without
+  this program. Server 2019, 2025 and Windows 11 do. If there is no DHCPv6 server with a DNS server, set
+  one in the metadata.
+- Windows Server 2016 can need one more restart before it gets an address from a DHCPv6 server that was not
+  there at its start. This program is not involved in it.
 - After the first boot with a static IPv6 address and no IPv6 gateway, the default route of the router is
   missing until its next advertisement. This can take some minutes.
 - A static IPv6 gateway of the image with a link-local address, for example `fe80::1`, is not removed by

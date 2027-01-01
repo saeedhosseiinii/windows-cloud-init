@@ -141,7 +141,7 @@ The names of the meta-data, user-data and network-config files can be
 configured. If a file is not on the drive, the other form of its name is tried:
 `META_DATA` for `meta-data`, and `meta-data` for `META_DATA`. Proxmox VE 8.4
 writes the drive without the long names that Windows reads, Proxmox VE 9.3 with
-them. This was not tested on a real Windows yet.
+them.
 
 Capabilities:
 
