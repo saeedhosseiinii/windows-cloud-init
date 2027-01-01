@@ -84,6 +84,12 @@ if ($LASTEXITCODE -or $installed -ne $Version) {
     throw "The installed version is '$installed', not '$Version'"
 }
 
+# comtypes writes this file when it is used for the first time. After a power
+# cut in that moment the file is damaged, and the disk plugins fail from then on.
+$comtypesGen = Join-Path $python "Lib\site-packages\comtypes\gen"
+New-Item -ItemType Directory -Force $comtypesGen | Out-Null
+[IO.File]::WriteAllText((Join-Path $comtypesGen "__init__.py"), "# Package for generated files.`n")
+
 Get-ChildItem $python -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 
 # A custom action is one file, so the shared functions are put in front of it.

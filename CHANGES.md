@@ -185,6 +185,8 @@ Other:
 - `Unattend.xml` does not ask Windows for a restart after the host name was set. Windows restarts
   after this phase of the setup anyway. `host_name_from_user_data` saves another restart on Windows
   Server. Restarts of a clone made with Sysprep on Proxmox VE, from its first start until it is ready:
+- A power cut in the first seconds of the first start can not damage a file of the disk plugins any more.
+  After that they failed at every start.
 
   | | Server 2016 | Server 2019 | Server 2022 | Server 2025 | Windows 11 |
   | --- | --- | --- | --- | --- | --- |
