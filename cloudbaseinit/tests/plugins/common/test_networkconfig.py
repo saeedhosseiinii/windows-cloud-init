@@ -917,6 +917,75 @@ class TestNetworkAdapterOrder(unittest.TestCase):
                           mock.call("Ethernet 2", 4)],
                          self._osutils.enable_dhcp.mock_calls)
 
+    def _execute_first_boot(self, network, registry, success=False):
+        self._osutils.get_config_value.side_effect = (
+            lambda name, section=None: registry.get(name))
+        self._osutils.set_config_value.side_effect = (
+            lambda name, value, section=None: registry.update({name: value}))
+        self._osutils.is_dhcp_enabled.return_value = True
+        self._osutils.set_static_network_config.return_value = False
+        if isinstance(network, str):
+            self._service.get_network_details.return_value = (
+                debiface.parse(network))
+        else:
+            self._service.get_network_details_v2.return_value = (
+                nocloudservice.NoCloudNetworkConfigParser.parse(network))
+        with testutils.LogSnatcher("cloudbaseinit.plugins.common."
+                                   "networkconfig"):
+            if success:
+                self._plugin.execute(self._service, self.FIRST_BOOT)
+            else:
+                self.assertRaises(
+                    (ValueError, exception.CloudbaseInitException),
+                    self._plugin.execute, self._service, self.FIRST_BOOT)
+
+    @testutils.ConfPatcher("network_apply_dhcp", True)
+    def test_dhcp_with_a_static_adapter_that_fails(self):
+        self._osutils.set_static_network_config.side_effect = ValueError
+        self._osutils.update_static_network_config.side_effect = ValueError
+        network = ("iface eth0 inet static\n address 10.0.0.2\n"
+                   " netmask 255.255.255.0\niface eth1 inet dhcp\n")
+        registry = {}
+        for _ in range(2):
+            self._execute_first_boot(network, registry)
+            # Only the adapter that failed is tried again
+            self._osutils.enable_dhcp.assert_called_once_with("Ethernet 2", 4)
+        self._osutils.set_static_network_config.assert_called_once()
+        self._osutils.update_static_network_config.side_effect = None
+        self._execute_first_boot(network, registry, success=True)
+        self.assertEqual(
+            [mock.call("Ethernet", ["10.0.0.2/24"], None, [], [])] * 3,
+            self._osutils.update_static_network_config.mock_calls)
+
+    @testutils.ConfPatcher("network_apply_dhcp", True)
+    def test_static_adapter_appears_before_retry(self):
+        self._osutils.get_network_adapters.return_value = [self.NET1]
+        self._osutils.enable_dhcp.side_effect = [ValueError, None]
+        network = {"version": 2, "ethernets": {
+            "eth0": {"match": {"macaddress": self.NET1[1]},
+                     "dhcp4": True},
+            "eth1": {"match": {"macaddress": self.NET0[1]},
+                     "addresses": ["10.0.0.2/24"]}}}
+        registry = {}
+        self._execute_first_boot(network, registry)
+        self._osutils.update_static_network_config.assert_not_called()
+        self._osutils.get_network_adapters.return_value = [
+            self.NET1, self.NET0]
+        self._execute_first_boot(network, registry, success=True)
+        self._osutils.update_static_network_config.assert_called_once_with(
+            "Ethernet 2", ["10.0.0.2/24"], None, [], [])
+
+    @testutils.ConfPatcher("network_apply_dhcp", True)
+    def test_adapter_is_missing_at_retry(self):
+        self._osutils.enable_dhcp.side_effect = ValueError
+        network = {"version": 2, "ethernets": {"Ethernet": {"dhcp4": True}}}
+        registry = {}
+        self._execute_first_boot(network, registry)
+        self._osutils.get_network_adapters.return_value = [
+            ("LAN", "52:54:00:00:00:01")]
+        self._execute_first_boot(network, registry)
+        self.assertEqual(1, self._osutils.enable_dhcp.call_count)
+
     @testutils.ConfPatcher("network_apply_dhcp", True)
     def test_dhcp_with_dns_of_another_adapter(self):
         self._service.get_network_details_v2.return_value = (

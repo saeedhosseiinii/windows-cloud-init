@@ -688,6 +688,169 @@ class TestFirstBoot(DHCPTestCase):
                 self._boot(NOCLOUD_DHCP_BOTH, instance_id)
                 self._assert_network(*network)
 
+    def _get_first_boot(self):
+        return json.loads(self._windows.registry[
+            (None, networkconfig.FIRST_BOOT_NAME)])
+
+    def _power_cut(self, step, *args, **kwargs):
+        """Boot with a power cut, return False if the boot had ended."""
+        self._windows.changes.clear()
+        self._windows.power_cut = step
+        try:
+            self._boot(*args, **kwargs)
+        except PowerCut:
+            return True
+        finally:
+            self._windows.power_cut = None
+        return False
+
+    def test_nothing_is_left_after_the_first_boot(self):
+        self._fail_ipv6(STATIC_AUTO6)
+        self.assertEqual("id1", self._get_first_boot()["instance_id"])
+        self._windows.failures = []
+        self._boot(STATIC_AUTO6)
+        self.assertEqual({}, self._get_first_boot())
+
+    def test_power_cut_before_the_result_is_on_the_disk(self):
+        # Windows writes the registry some seconds later without a flush
+        for option in ("once", "on_change"):
+            with self.subTest(option=option):
+                self._set_option("network_config_update", option)
+                self._windows.registry.clear()
+                self._fail_ipv6(STATIC_AUTO6)
+                self._windows._add_address(2, "192.0.2.99/24", MANUAL)
+                self._windows.failures = []
+                disk = {}
+
+                def flush():
+                    disk.clear()
+                    disk.update(self._windows.registry)
+
+                with mock.patch.object(self._osutils, "flush_registry", flush):
+                    self._boot(STATIC_AUTO6)
+                self.assertNotIn(("id1/Plugins", "NetworkConfigPlugin"), disk)
+                self._windows.registry = disk
+                self._boot(STATIC_AUTO6)
+                self.assertEqual(["192.0.2.10/24", "192.0.2.99/24"],
+                                 self._windows.show(4)[1])
+
+    def test_back_to_metadata_that_failed(self):
+        # As on Proxmox VE, where the old metadata has the old instance id
+        for option in ("once", "on_change"):
+            with self.subTest(option=option):
+                self._set_option("network_config_update", option)
+                self._windows.registry.clear()
+                self._fail_ipv6(STATIC_AUTO6)
+                self._windows.failures = []
+                self._boot(STATIC_BOTH.replace("192.0.2.10", "192.0.2.11"),
+                           "id2")
+                self._boot(STATIC_AUTO6)
+                self._assert_network(ON_STATIC)
+
+    def test_back_to_metadata_that_failed_after_power_cut(self):
+        # A cut while other metadata is applied, with any instance id
+        other = STATIC_BOTH.replace("192.0.2.10", "192.0.2.11")
+        for option in ("once", "on_change"):
+            for instance_id in ("id1", "id2"):
+                self._set_option("network_config_update", option)
+                is_cut = True
+                step = 0
+                while is_cut:
+                    with self.subTest(option=option, step=step,
+                                      instance_id=instance_id):
+                        self._windows.registry.clear()
+                        self._fail_ipv6(STATIC_AUTO6)
+                        self._windows.failures = []
+                        is_cut = self._power_cut(step, other, instance_id)
+                        if is_cut:
+                            self._boot(STATIC_AUTO6)
+                            self._assert_network(ON_STATIC)
+                    step += 1
+                self.assertGreater(step, 5)
+
+    def test_back_to_metadata_that_failed_after_error(self):
+        self._fail_ipv6(STATIC_AUTO6)
+        self._windows.failures = [("create", "192.0.2.11")]
+        self._boot(STATIC_AUTO6.replace("192.0.2.10", "192.0.2.11"),
+                   success=False)
+        self._windows.failures = []
+        self._boot(STATIC_AUTO6)
+        self._assert_network(ON_STATIC)
+
+    def test_static_ip_version_fails(self):
+        self._set_image()
+        self._windows.failures = [("create", "2001:db8::10")]
+        for _ in range(2):
+            self._boot(DHCP4 + ONLY_STATIC6, success=False)
+            self.assertEqual(ON_DHCP, self._windows.show(4))
+        self._windows.failures = []
+        self._boot(DHCP4 + ONLY_STATIC6)
+        self._assert_network(ON_DHCP, (
+            False, ["2001:db8::10/64"], ["2001:db8::1"], ["2001:db8::53"]))
+
+    def test_static_ip_version_is_disabled(self):
+        self._set_image()
+        self._windows.disabled = {23}
+        self._boot(DHCP4 + ONLY_STATIC6, success=False)
+        self.assertEqual(ON_DHCP, self._windows.show(4))
+
+    def test_address_added_by_hand_next_to_static_one(self):
+        self._windows.failures = [("create", "2001:db8::10")]
+        self._boot(STATIC_BOTH, success=False)
+        self.assertEqual(ON_STATIC, self._windows.show(4))
+        self._windows._add_address(2, "192.0.2.99/24", MANUAL)
+        for failures in (self._windows.failures, []):
+            self._windows.failures = failures
+            self._boot(STATIC_BOTH, success=not failures)
+            self.assertEqual(["192.0.2.10/24", "192.0.2.99/24"],
+                             self._windows.show(4)[1])
+        self.assertEqual(["2001:db8::10/64"], self._windows.show(6)[1])
+
+    def test_power_cut_after_static_ip_version_failed(self):
+        network = DHCP4 + ONLY_STATIC6
+        for cut_first in (True, False):
+            is_cut = True
+            step = 0
+            while is_cut:
+                with self.subTest(cut_first=cut_first, step=step):
+                    self._windows.registry.clear()
+                    self._set_image()
+                    self._windows.set_static(6, [])
+                    self._windows.failures = [("create", "2001:db8::10")]
+                    if cut_first:
+                        is_cut = self._power_cut(step, network, success=False)
+                    else:
+                        self._boot(network, success=False)
+                        self._windows.failures = []
+                        is_cut = self._power_cut(step, network)
+                    self._windows.failures = []
+                    self._boot(network)
+                    self._assert_network(ON_DHCP, (
+                        False, ["2001:db8::10/64"], ["2001:db8::1"],
+                        ["2001:db8::53"]))
+                step += 1
+            self.assertGreater(step, 5)
+
+    def test_no_metadata_before_retry(self):
+        self._fail_ipv6(STATIC_AUTO6)
+        self._windows.failures = []
+        output = self._boot("auto lo\niface lo inet loopback\n",
+                            success=False)
+        self.assertTrue(any("not in the metadata" in line for line in output))
+        self._boot(STATIC_AUTO6)
+        self._assert_network(ON_STATIC)
+
+    def test_dns_of_static_ip_version_in_dhcp_block(self):
+        # The servers are not set with the static address in this case
+        self._boot(DHCP4 + """\
+        hwaddress ether 52:54:00:00:00:01
+        dns-nameservers 192.0.2.53 2001:db8::53
+        post-up ip -6 addr add 2001:db8::10/64 dev eth0
+""")
+        self._assert_network(
+            ON_DHCP[:3] + (["192.0.2.53"],),
+            (False, ["2001:db8::10/64"], [], ["2001:db8::53"]))
+
     def test_router_discovery_is_tried_again(self):
         self._windows.set_static(6, ["2001:db8:9::9/64"])
         self._fail_once("router discovery", 1)
@@ -782,6 +945,18 @@ class TestRemoveMissingIPVersion(DHCPTestCase):
         self._osutils.execute_system32_process = self._windows.netsh
         self._boot(ONLY_STATIC6)
         self.assertEqual(["192.0.2.99/24"], self._windows.show(4)[1])
+
+    def test_dns_of_missing_ip_version_after_error(self):
+        network = ONLY_STATIC6.replace(
+            "2001:db8::53", "192.0.2.53 2001:db8::53")
+        self._set_image()
+        self._windows.failures = [("delete", "198.51.100.9")]
+        self._fail_once("create", "2001:db8::10")
+        self._boot(network, success=False)
+        self._windows.failures = []
+        self._boot(network)
+        self._assert_network(self.REMOVED[:3] + (["192.0.2.53"],),
+                             self.ON_STATIC6)
 
     def test_later_boot(self):
         self._set_option("network_config_update", "on_change")

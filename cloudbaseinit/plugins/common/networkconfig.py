@@ -720,18 +720,20 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 ", ".join(failed_adapters))
         return False
 
-    def _apply_first_boot_option(self, osutils, instance_id, progress,
-                                 adapter, name, ip_version):
-        """Change one IP version, and return the DNS servers to set for it."""
+    def _save_first_boot(self, osutils, progress):
+        # Only one value for all the instances, a new one replaces it
+        self._save_applied_config(osutils, None, progress, FIRST_BOOT_NAME)
+
+    def _apply_first_boot_option(self, osutils, progress, adapter, name,
+                                 ip_version):
+        """Configure one IP version, return False if it was left alone."""
         adapter_config = progress["config"][adapter]
         family = "ipv%d" % ip_version
-        has_dhcp = (_is_dhcp(adapter_config[family]) and
-                    CONF.network_apply_dhcp)
-        if not has_dhcp and (adapter_config[family] or
-                             not CONF.network_remove_missing_ip_version):
-            return []
+        family_config = adapter_config[family]
+        has_dhcp = _is_dhcp(family_config)
+        is_static = bool(family_config) and not has_dhcp
         if has_dhcp and not self._has_ip_interface(osutils, name, ip_version):
-            return []
+            return False
 
         if [adapter, family] not in progress["removed"]:
             LOG.info('Removing the static IPv%(ip_version)s configuration of '
@@ -739,74 +741,130 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                      {"ip_version": ip_version, "name": name})
             osutils.remove_manual_network_config(name, ip_version)
             progress["removed"].append([adapter, family])
-            self._save_applied_config(
-                osutils, instance_id, progress, FIRST_BOOT_NAME)
-        elif self._is_set_by_hand(osutils, name, ip_version, []):
+            self._save_first_boot(osutils, progress)
+        elif not is_static and self._is_set_by_hand(
+                osutils, name, ip_version, []):
             LOG.warning('IPv%(ip_version)s is not changed on network adapter '
                         '"%(name)s", because an address was added by hand',
                         {"ip_version": ip_version, "name": name})
-            return []
+            return False
 
+        if is_static:
+            osutils.update_static_network_config(
+                name, family_config["addresses"], family_config["gateway"],
+                [], [])
+            return True
         if has_dhcp:
             LOG.info('Enabling DHCP for IPv%(ip_version)s on network adapter '
                      '"%(name)s"', {"ip_version": ip_version, "name": name})
             osutils.enable_dhcp(name, ip_version)
-        nameservers = _get_nameservers(adapter_config["dns"], ip_version)
-        if not nameservers:
+        if not _get_nameservers(adapter_config["dns"], ip_version):
             osutils.reset_dns_nameservers(name, ip_version)
-        return nameservers if has_dhcp else []
+        return True
 
-    def _apply_first_boot_options(self, osutils, instance_id, progress):
-        """Remove the configuration of the image that is not in the metadata.
+    def _apply_first_boot_options(self, osutils, progress):
+        """Configure everything that is not done, each IP version on its own.
 
-        :param progress: The configuration with the DHCP entries, and the IP
-                         versions of it that were already removed. An address
-                         that is there after that was added by the user.
+        The configuration of the image is removed first. An address that is
+        there after that was added by the user.
         """
         failed = []
-        for adapter in progress["config"]:
+        for adapter, adapter_config in progress["config"].items():
             name = self._find_adapter_name(osutils, adapter)
             if not name:
                 LOG.warning('Network adapter "%s" not found', adapter)
                 continue
 
-            nameservers = []
+            changed = []
+            unchanged = []
             for ip_version in (4, 6):
+                family = "ipv%d" % ip_version
+                if ([adapter, family] in progress["done"] or
+                        _is_dhcp(adapter_config[family]) and
+                        not CONF.network_apply_dhcp or
+                        not adapter_config[family] and
+                        not CONF.network_remove_missing_ip_version):
+                    continue
                 try:
-                    nameservers += self._apply_first_boot_option(
-                        osutils, instance_id, progress, adapter, name,
-                        ip_version)
+                    is_changed = self._apply_first_boot_option(
+                        osutils, progress, adapter, name, ip_version)
+                    (changed if is_changed else unchanged).append(ip_version)
                 except Exception as ex:
                     LOG.exception(ex)
+                    unchanged.append(ip_version)
                     failed.append("%s (IPv%d)" % (name, ip_version))
-            if nameservers:
-                try:
+            if not changed:
+                continue
+            done = progress["done"] + [
+                [adapter, "ipv%d" % ip_version] for ip_version in changed]
+            nameservers = [
+                nameserver for nameserver in adapter_config["dns"]
+                if (6 if netaddr.valid_ipv6(nameserver) else 4)
+                not in unchanged]
+            try:
+                if nameservers and any(
+                        adapter_config[family] and [adapter, family] in done
+                        for family in ("ipv4", "ipv6")):
                     osutils.set_dns_nameservers(name, nameservers)
-                except Exception as ex:
-                    LOG.exception(ex)
-                    failed.append("%s (DNS)" % name)
+            except Exception as ex:
+                LOG.exception(ex)
+                failed.append("%s (DNS)" % name)
+            else:
+                progress["done"] = done
+                self._save_first_boot(osutils, progress)
         if failed:
             raise exception.CloudbaseInitException(
                 "These network adapters could not be configured, it is tried "
                 "again on the next boot: %s" % ", ".join(failed))
 
     def _execute_first_boot(self, service, instance_id):
+        """Execute the plugin and the options for the first boot.
+
+        What is done is saved, so that the next try after an error only does
+        the rest.
+        """
         osutils = osutils_factory.get_os_utils()
         result = plugin_base.PLUGIN_EXECUTION_DONE, False
-        progress = osutils.get_config_value(FIRST_BOOT_NAME, instance_id)
+        error = None
+        progress = osutils.get_config_value(FIRST_BOOT_NAME)
         progress = json.loads(progress) if progress else {}
-        if not progress or progress["config"] != self._get_config(
-                service, include_dhcp=True):
-            result = self._execute(service)
-            progress = {
-                "config": self._get_config(service, include_dhcp=True),
-                "removed": []}
-            if not progress["config"]:
-                return result
-            # The static addresses are not set again if the rest fails
-            self._save_applied_config(
-                osutils, instance_id, progress, FIRST_BOOT_NAME)
-        self._apply_first_boot_options(osutils, instance_id, progress)
+        if progress:
+            config = self._get_config(service, include_dhcp=True)
+            if config == {}:
+                raise exception.CloudbaseInitException(
+                    "The network configuration of the first boot is not "
+                    "finished, but it is not in the metadata any more")
+            if (progress["instance_id"], progress["config"]) != (
+                    instance_id, config):
+                progress = {}
+                self._save_first_boot(osutils, progress)
+
+        try:
+            if not progress:
+                result = self._execute(service)
+            else:
+                network_details = service.get_network_details_v2()
+                if network_details:
+                    self._process_physical_links(osutils, network_details)
+        except Exception as ex:
+            LOG.exception(ex)
+            error = ex
+        if not progress:
+            config = self._get_config(service, include_dhcp=True)
+            if config:
+                progress = {
+                    "instance_id": instance_id, "config": config,
+                    "removed": [], "done": [] if error else [
+                        [adapter, family] for adapter in config
+                        for family in ("ipv4", "ipv6")
+                        if config[adapter][family] and
+                        not _is_dhcp(config[adapter][family]) and
+                        self._find_adapter_name(osutils, adapter)]}
+                self._save_first_boot(osutils, progress)
+        if progress:
+            self._apply_first_boot_options(osutils, progress)
+        if error:
+            raise error
         return result
 
     def execute(self, service, shared_data):
@@ -828,8 +886,10 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
                 return (plugin_base.PLUGIN_EXECUTION_DONE,
                         self.update(service, shared_data))
 
-        if (has_first_boot_options and instance_id and shared_data.get(
-                plugin_constant.SHARED_DATA_FIRST_EXECUTION)):
+        is_first_boot = (has_first_boot_options and instance_id and
+                         shared_data.get(
+                             plugin_constant.SHARED_DATA_FIRST_EXECUTION))
+        if is_first_boot:
             result = self._execute_first_boot(service, instance_id)
         else:
             result = self._execute(service)
@@ -842,6 +902,11 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
             except Exception as ex:
                 # The network is configured, it must not be done again
                 LOG.exception(ex)
+        if is_first_boot:
+            # Without a flush, so this is not on the disk before the result of
+            # the plugin. A new start would remove what the user added.
+            osutils_factory.get_os_utils().set_config_value(
+                FIRST_BOOT_NAME, json.dumps({}))
         return result
 
     def _execute(self, service):
