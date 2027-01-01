@@ -1056,12 +1056,15 @@ class WindowsUtils(base.BaseOSUtils):
         if enable_dhcp and address_family == AF_INET:
             # With "put" the DHCP client of Windows cancels its own first
             # request, and the next one follows only two minutes later
-            conn = wmi.WMI(moniker='//./root/cimv2')
-            adapter_config = conn.Win32_NetworkAdapterConfiguration(
-                InterfaceIndex=net_interface.InterfaceIndex)[0]
-            (ret_val,) = adapter_config.EnableDHCP()
-            if not ret_val:
-                return
+            try:
+                conn = wmi.WMI(moniker='//./root/cimv2')
+                adapter_config = conn.Win32_NetworkAdapterConfiguration(
+                    InterfaceIndex=net_interface.InterfaceIndex)[0]
+                (ret_val,) = adapter_config.EnableDHCP()
+                if not ret_val:
+                    return
+            except Exception as ex:
+                ret_val = ex
             # For example an adapter that is not connected
             LOG.debug("EnableDHCP of adapter \"%(name)s\" returned %(code)s",
                       {"name": interface_name, "code": ret_val})
@@ -1459,6 +1462,12 @@ class WindowsUtils(base.BaseOSUtils):
                 net_interface.put()
 
     @staticmethod
+    @retry_decorator.retry_decorator(max_retry_count=3)
+    def _set_router_discovery(net_interface, value):
+        net_interface.RouterDiscovery = value
+        net_interface.put()
+
+    @staticmethod
     def _solicit_routers(name):
         """Ask the routers for the default route and the addresses now.
 
@@ -1469,8 +1478,7 @@ class WindowsUtils(base.BaseOSUtils):
         for net_interface in conn.MSFT_NetIPInterface(
                 InterfaceAlias=name, AddressFamily=AF_INET6):
             for value in (ROUTER_DISCOVERY_DISABLED, ROUTER_DISCOVERY_ENABLED):
-                net_interface.RouterDiscovery = value
-                net_interface.put()
+                WindowsUtils._set_router_discovery(net_interface, value)
 
     def enable_dhcp(self, name, ip_version, old_addresses=(),
                     old_gateways=()):

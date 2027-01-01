@@ -357,10 +357,12 @@ class DHCPTestCase(unittest.TestCase):
                 "execute_system32_process": self._windows.netsh}.items():
             setattr(self._osutils, name, value)
 
+        self._conn = conn
+        self._sleep = mock.Mock()
         for patcher in (
                 mock.patch.object(windows, "wmi",
                                   mock.Mock(WMI=lambda moniker: conn)),
-                mock.patch.object(windows.time, "sleep"),
+                mock.patch.object(windows.time, "sleep", self._sleep),
                 mock.patch.object(instance, "FINGERPRINT_ITERATIONS", 1),
                 mock.patch("cloudbaseinit.osutils.factory.get_os_utils",
                            return_value=self._osutils)):
@@ -426,6 +428,17 @@ class DHCPTestCase(unittest.TestCase):
                 json.dumps(state),
             (instance_id + "/Plugins", "NetworkConfigPlugin"): 1})
 
+    def _fail_once(self, *failure):
+        original = self._windows.change
+
+        def change(*args):
+            if args == failure:
+                self._windows.change = original
+                raise Exception("fake failure")
+            original(*args)
+
+        self._windows.change = change
+
     def _get_network_changes(self):
         return [change for change in self._windows.changes
                 if change[0] != "registry"]
@@ -476,6 +489,19 @@ class TestDefaults(DHCPTestCase):
         self._set_image()
         self._boot(ONLY_STATIC6)
         self.assertEqual(IMAGE, self._windows.show(4))
+
+    def test_dhcp_is_enabled_again(self):
+        # The old way is used if the other one is not possible
+        self._set_option("network_config_update", "on_change")
+        self._windows.duplicates = ["192.0.2.10"]
+        get_adapter_config = self._conn.Win32_NetworkAdapterConfiguration
+        for side_effect in (
+                lambda **_: [], ValueError,
+                lambda **_: [mock.Mock(EnableDHCP=lambda: (1,))]):
+            get_adapter_config.side_effect = side_effect
+            self._boot(DHCP4)
+            self._boot(STATIC, success=False)
+            self.assertTrue(self._windows.show(4)[0])
 
 
 class TestFirstBoot(DHCPTestCase):
@@ -539,6 +565,13 @@ class TestFirstBoot(DHCPTestCase):
 """))
         self.assertFalse(any("static address too" in line for line in output))
         self.assertEqual(["2001:db8::55"], self._windows.show(6)[3])
+
+    def test_router_discovery_is_tried_again(self):
+        self._windows.set_static(6, ["2001:db8:9::9/64"])
+        self._fail_once("router discovery", 1)
+        self._boot(AUTO6)
+        self.assertEqual(1, self._windows.router_discovery)
+        self._assert_network(ON_DHCP)
 
     def test_dns_reset_fails(self):
         self._set_image()
