@@ -732,21 +732,40 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         family_config = adapter_config[family]
         has_dhcp = _is_dhcp(family_config)
         is_static = bool(family_config) and not has_dhcp
-        if has_dhcp and not self._has_ip_interface(osutils, name, ip_version):
+        has_interface = not has_dhcp or self._has_ip_interface(
+            osutils, name, ip_version)
+        # Windows removes the IPv4 configuration when DHCP is enabled
+        is_removed_by_dhcp = has_dhcp and ip_version == 4
+        if is_removed_by_dhcp and not has_interface:
             return False
 
-        if [adapter, family] not in progress["removed"]:
+        is_removed = [adapter, family] in progress["removed"]
+        image_configs = progress.setdefault("image", {})
+        image_config = image_configs.get(adapter)
+        if is_removed or is_removed_by_dhcp and image_config:
+            if not is_static and self._is_set_by_hand(
+                    osutils, name, ip_version,
+                    [] if is_removed else [image_config]):
+                LOG.warning('IPv%(ip_version)s is not changed on network '
+                            'adapter "%(name)s", because an address was added '
+                            'by hand',
+                            {"ip_version": ip_version, "name": name})
+                return False
+        elif is_removed_by_dhcp:
+            # Any other address at the next try was added by the user
+            image_configs[adapter] = {family: {
+                "addresses": osutils.get_manual_addresses(name, ip_version)}}
+            self._save_first_boot(osutils, progress)
+        else:
             LOG.info('Removing the static IPv%(ip_version)s configuration of '
                      'the image from network adapter "%(name)s"',
                      {"ip_version": ip_version, "name": name})
             osutils.remove_manual_network_config(name, ip_version)
+            if not has_interface:
+                osutils.reset_dns_nameservers(name, ip_version)
             progress["removed"].append([adapter, family])
             self._save_first_boot(osutils, progress)
-        elif not is_static and self._is_set_by_hand(
-                osutils, name, ip_version, []):
-            LOG.warning('IPv%(ip_version)s is not changed on network adapter '
-                        '"%(name)s", because an address was added by hand',
-                        {"ip_version": ip_version, "name": name})
+        if not has_interface:
             return False
 
         if is_static:
@@ -757,7 +776,12 @@ class NetworkConfigPlugin(plugin_base.BasePlugin):
         if has_dhcp:
             LOG.info('Enabling DHCP for IPv%(ip_version)s on network adapter '
                      '"%(name)s"', {"ip_version": ip_version, "name": name})
-            osutils.enable_dhcp(name, ip_version)
+            osutils.enable_dhcp(
+                name, ip_version,
+                old_gateways=None if is_removed_by_dhcp else ())
+            if is_removed_by_dhcp and not is_removed:
+                progress["removed"].append([adapter, family])
+                self._save_first_boot(osutils, progress)
         if not _get_nameservers(adapter_config["dns"], ip_version):
             osutils.reset_dns_nameservers(name, ip_version)
         return True

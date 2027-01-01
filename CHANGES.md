@@ -91,8 +91,9 @@ These changes have an effect without any new option. The first three are new in 
   scripts are executed. If only some of the three names were set, the other files are found now too.
   If the user data is found for the first time this way, then with `on_change` the next change of the
   network is a new instance: the password is set again and the scripts are executed.
-- **DHCP that is enabled again** after a refused static address, with `on_change`, asks the DHCP server at
-  once. In 1.2.0 this could take two minutes.
+- **DHCP that is enabled again** with `on_change`, after a refused static address or after a change to one
+  that was interrupted and then reverted, asks the DHCP server at once. In 1.2.0 this could take two
+  minutes.
 - **HTTPS certificates of metadata services are checked now.** `https_allow_insecure` worked
   the wrong way round. With a private certificate, set `https_ca_bundle`, or
   `https_allow_insecure = true`.
@@ -232,9 +233,10 @@ Thanks to their authors.
   is not enough.
 - With `on_change`, NIC teams and VLANs are not updated. A change from a static address to DHCP
   changes nothing without `network_apply_dhcp`.
-- With `network_apply_dhcp`, a guest without an answer of a DHCP server has no address. The old one
-  is not set again, because it can already belong to another machine. It is in the log. Set a static
-  address in the metadata and restart to go back.
+- With `network_apply_dhcp`, a guest without an answer of a DHCP server has no address after the next
+  restart. Until then, Windows can keep the old IPv4 address, without its gateway. It is not set again,
+  because it can already belong to another machine. After a change on a later boot it is in the log. Set a
+  static address in the metadata and restart to go back.
 - With `network_apply_dhcp`, an IP version with an address that was added by hand is not changed to DHCP
   on a later boot, because Windows can remove this address. There is a warning in the log at every
   boot until you remove the address. Until then, a change of the DNS servers of this adapter is not
@@ -243,10 +245,12 @@ Thanks to their authors.
 - With `network_apply_dhcp`, an IP version that is disabled on the adapter is not changed to DHCP, and there
   is a warning in the log. On the first boot this is not tried again. After a later change with
   `on_change` it is: every start takes 5 seconds longer until you enable the IP version or remove the entry
-  from the metadata.
+  from the metadata. The static configuration of the image is removed for a disabled IPv6, but not for a
+  disabled IPv4.
 - With `network_apply_dhcp` or `network_remove_missing_ip_version`, a first boot that failed for one adapter
   or IP version is an error at every boot until it works. The others are configured. If the metadata changes
-  before that, it is a new first boot, so addresses that were added by hand are removed.
+  before that, it is a new first boot, so addresses that were added by hand are removed. If you add an IPv4
+  address while DHCP could not be enabled, the address of the image stays too.
 - A power cut in the moment when `network_apply_dhcp` restarts IPv6 router discovery can leave it disabled,
   if the metadata is changed to one without automatic IPv6 or DHCPv6 before the next boot. Enable it with
   `Set-NetIPInterface -InterfaceAlias "<name>" -AddressFamily IPv6 -RouterDiscovery Enabled`.

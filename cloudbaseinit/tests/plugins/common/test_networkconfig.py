@@ -813,6 +813,7 @@ class TestNetworkAdapterOrder(unittest.TestCase):
         self._osutils = mock.MagicMock()
         self._osutils.get_network_adapters.return_value = [
             self.NET1, self.NET0]
+        self._osutils.get_manual_addresses.return_value = []
         self._osutils.get_network_adapter_pci_locations.return_value = {
             self.NET0[1]: (0, 18, 0), self.NET1[1]: (0, 19, 0)}
         self._osutils.get_network_adapter_name_by_mac_address = (
@@ -900,7 +901,8 @@ class TestNetworkAdapterOrder(unittest.TestCase):
         with testutils.LogSnatcher("cloudbaseinit.plugins.common."
                                    "networkconfig"):
             self._plugin.execute(self._service, self.FIRST_BOOT)
-        self._osutils.enable_dhcp.assert_called_once_with("Ethernet", 4)
+        self._osutils.enable_dhcp.assert_called_once_with(
+            "Ethernet", 4, old_gateways=None)
 
     @testutils.ConfPatcher("network_apply_dhcp", True)
     def test_dhcp_with_an_adapter_that_fails(self):
@@ -913,9 +915,10 @@ class TestNetworkAdapterOrder(unittest.TestCase):
             self.assertRaises(
                 exception.CloudbaseInitException, self._plugin.execute,
                 self._service, self.FIRST_BOOT)
-        self.assertEqual([mock.call("Ethernet", 4),
-                          mock.call("Ethernet 2", 4)],
-                         self._osutils.enable_dhcp.mock_calls)
+        self.assertEqual(
+            [mock.call("Ethernet", 4, old_gateways=None),
+             mock.call("Ethernet 2", 4, old_gateways=None)],
+            self._osutils.enable_dhcp.mock_calls)
 
     def _execute_first_boot(self, network, registry, success=False):
         self._osutils.get_config_value.side_effect = (
@@ -949,7 +952,8 @@ class TestNetworkAdapterOrder(unittest.TestCase):
         for _ in range(2):
             self._execute_first_boot(network, registry)
             # Only the adapter that failed is tried again
-            self._osutils.enable_dhcp.assert_called_once_with("Ethernet 2", 4)
+            self._osutils.enable_dhcp.assert_called_once_with(
+                "Ethernet 2", 4, old_gateways=None)
         self._osutils.set_static_network_config.assert_called_once()
         self._osutils.update_static_network_config.side_effect = None
         self._execute_first_boot(network, registry, success=True)

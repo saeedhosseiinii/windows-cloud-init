@@ -1277,11 +1277,21 @@ class WindowsUtils(base.BaseOSUtils):
                 DestinationPrefix=default_route, NextHop=gateway)
 
     @staticmethod
-    def _remove_gateway(conn, name, family, gateway):
+    def _get_default_gateways(conn, name, family, **options):
+        return {
+            netaddr.IPAddress(route.NextHop.split("%")[0])
+            for route in conn.MSFT_NetRoute(
+                AddressFamily=family, InterfaceAlias=name,
+                DestinationPrefix=(
+                    u"::/0" if family == AF_INET6 else u"0.0.0.0/0"),
+                **options)}
+
+    @staticmethod
+    def _remove_gateway(conn, name, family, gateway, **options):
         default_route = u"::/0" if family == AF_INET6 else u"0.0.0.0/0"
         gateway_ip = netaddr.IPAddress(gateway)
         for route in conn.MSFT_NetRoute(
-                AddressFamily=family, InterfaceAlias=name):
+                AddressFamily=family, InterfaceAlias=name, **options):
             if ((route.DestinationPrefix == default_route and
                     WindowsUtils._is_same_ip(route.NextHop, gateway_ip)) or
                     WindowsUtils._is_host_route(route, gateway_ip)):
@@ -1300,6 +1310,11 @@ class WindowsUtils(base.BaseOSUtils):
         try:
             if added_gateway:
                 self._remove_gateway(conn, name, family, added_gateway)
+            if restore_dhcp and family == AF_INET:
+                # This removes the addresses. Without any address, Windows
+                # would ask the DHCP server only two minutes later.
+                self._fix_network_adapter_dhcp(name, True, family)
+                return
             for ip_network in added_networks:
                 for address in self._get_addresses(
                         conn, name, family, ip_network.ip):
@@ -1376,6 +1391,10 @@ class WindowsUtils(base.BaseOSUtils):
                 added_gateway, restore_dhcp)
             raise
 
+        if restore_dhcp and not networks and family == AF_INET:
+            self.enable_dhcp(name, ip_version, old_addresses, old_gateways)
+            return
+
         for old_gateway in old_gateways:
             if old_gateway != gateway:
                 self._remove_gateway(conn, name, family, old_gateway)
@@ -1432,9 +1451,9 @@ class WindowsUtils(base.BaseOSUtils):
             'Network interface with name "%s" not found' % name)
 
     @staticmethod
-    def _get_manual_addresses(conn, name, family):
+    def _get_manual_addresses(conn, name, family, **options):
         return [address for address in conn.MSFT_NetIPAddress(
-                AddressFamily=family, InterfaceAlias=name)
+                AddressFamily=family, InterfaceAlias=name, **options)
                 if address.PrefixOrigin == PREFIX_ORIGIN_MANUAL]
 
     def get_manual_addresses(self, name, ip_version):
@@ -1453,28 +1472,46 @@ class WindowsUtils(base.BaseOSUtils):
         """Remove the static addresses and default gateways of an IP version.
 
         An IPv6 link-local gateway stays, because it can not be told from
-        one that a router announced.
+        one that a router announced. Nothing is removed for IPv4 if DHCP is
+        enabled: after the change to DHCP, the address of the lease can look
+        like a static one.
         """
         self._check_dhcp_support()
+        if ip_version == 4 and self.is_dhcp_enabled(name, ip_version):
+            return
+
         family = AF_INET6 if ip_version == 6 else AF_INET
         conn = wmi.WMI(moniker='//./root/standardcimv2')
-
-        # With DHCP, the default gateway is the one of the DHCP server
-        if ip_version == 6 or not self.is_dhcp_enabled(name, ip_version):
-            gateways = {
-                netaddr.IPAddress(route.NextHop.split("%")[0])
-                for route in conn.MSFT_NetRoute(
-                    AddressFamily=family, InterfaceAlias=name,
-                    DestinationPrefix=(
-                        u"::/0" if ip_version == 6 else u"0.0.0.0/0"))}
-            for gateway in gateways:
+        stores = [{}]
+        if ip_version == 6:
+            # If IPv6 is disabled on the adapter, its configuration is only
+            # there, and it comes back when IPv6 is enabled
+            stores.append(self._get_persistent_store())
+        for store in stores:
+            for gateway in self._get_default_gateways(
+                    conn, name, family, **store):
                 if not (gateway.version == 6 and gateway.is_link_local()):
-                    self._remove_gateway(conn, name, family, str(gateway))
-        for address in self._get_manual_addresses(conn, name, family):
-            LOG.debug("Removing IP address \"%(ip)s\" from adapter "
-                      "\"%(name)s\"",
-                      {"ip": address.IPAddress, "name": name})
-            address.Delete_()
+                    self._remove_gateway(
+                        conn, name, family, str(gateway), **store)
+            for address in self._get_manual_addresses(
+                    conn, name, family, **store):
+                LOG.debug("Removing IP address \"%(ip)s\" from adapter "
+                          "\"%(name)s\"",
+                          {"ip": address.IPAddress, "name": name})
+                address.Delete_()
+
+    @staticmethod
+    def _get_persistent_store():
+        """Get the options to query what is configured after a restart."""
+        # Import here to avoid loading errors on Windows versions where MI is
+        # not available
+        import mi
+
+        return {"operation_options": {u'custom_options': [{
+            u'name': u'PolicyStore',
+            u'value_type': mi.MI_STRING,
+            u'value': u'PersistentStore'
+        }]}}
 
     @staticmethod
     def _enable_router_discovery(name):
@@ -1514,8 +1551,14 @@ class WindowsUtils(base.BaseOSUtils):
         disables it for a static address, and the DHCP server can give the
         same address and the same gateway again.
 
+        Windows removes all the static addresses of IPv4 itself. They must
+        still be there: without any address, it asks the DHCP server only two
+        minutes later. Without a server, the old address is used until the
+        next restart.
+
         :param old_addresses: The addresses that were set before.
-        :param old_gateways: The gateways that were set before.
+        :param old_gateways: The gateways that were set before, None for all
+                             the default gateways.
         """
         self._check_dhcp_support()
         if ip_version == 6:
@@ -1525,9 +1568,15 @@ class WindowsUtils(base.BaseOSUtils):
 
         family = AF_INET6 if ip_version == 6 else AF_INET
         conn = wmi.WMI(moniker='//./root/standardcimv2')
+        if old_gateways is None:
+            old_gateways = [str(gateway) for gateway in
+                            self._get_default_gateways(conn, name, family)]
         old_gateways = [
             gateway for gateway in old_gateways
             if self._has_default_gateway(conn, name, family, gateway)]
+        old_networks = [netaddr.IPNetwork(address) for address in (
+            old_addresses if ip_version == 6 else
+            self.get_manual_addresses(name, ip_version))]
         removed_networks = []
         try:
             # Windows keeps a static gateway when DHCP is enabled
@@ -1542,16 +1591,18 @@ class WindowsUtils(base.BaseOSUtils):
                     LOG.info("Removing IP address \"%(ip)s\" from adapter "
                              "\"%(name)s\", it uses DHCP now",
                              {"ip": ip_network, "name": name})
-                    address.Delete_()
-                    removed_networks.append(ip_network)
+                    if ip_version == 6:
+                        address.Delete_()
+                        removed_networks.append(ip_network)
             self._fix_network_adapter_dhcp(name, True, family)
         except Exception:
             self._restore_static_network_config(
                 conn, name, family, [], removed_networks, None, False)
-            for gateway in old_gateways:
-                self._add_default_gateway(
-                    conn, name, family, gateway,
-                    [netaddr.IPNetwork(address) for address in old_addresses])
+            # Not next to DHCP, if it was enabled before the error
+            if not self.is_dhcp_enabled(name, ip_version):
+                for gateway in old_gateways:
+                    self._add_default_gateway(
+                        conn, name, family, gateway, old_networks)
             raise
         if ip_version == 6:
             # The default route of the router is gone after the change

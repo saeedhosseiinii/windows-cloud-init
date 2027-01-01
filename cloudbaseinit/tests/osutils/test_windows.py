@@ -79,6 +79,7 @@ class FakeCimClass(object):
             raise WMIError(key)
         if self._key == "IPAddress":
             properties["AddressState"] = self.new_state
+            properties["PrefixOrigin"] = 1
         else:
             properties.setdefault(
                 "NextHop",
@@ -3320,6 +3321,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
 
         def enable_dhcp():
             self._interface.Dhcp = 1
+            self._addresses.instances.clear()
             return (0,)
 
         adapter_config = mock.Mock()
@@ -3331,7 +3333,7 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
             self._addresses.add(
                 AddressFamily=family, InterfaceAlias="Ethernet",
                 IPAddress=ip_address, PrefixLength=int(prefix_len),
-                AddressState=4)
+                AddressState=4, PrefixOrigin=1)
         if gateway:
             self._routes.add(
                 AddressFamily=family, InterfaceAlias="Ethernet",
@@ -3619,8 +3621,35 @@ class TestWindowsUtils(testutils.CloudbaseInitTestBase):
         self._prepare_update(["192.0.2.10/24", "192.0.2.99/24"])
         self._update_static_network_config(
             [], None, ["192.0.2.10/24"], ["192.0.2.1"], restore_dhcp=True)
-        self._assert_network_config(["192.0.2.99/24"], [])
+        # Windows removes the addresses
+        self._assert_network_config([], [])
+        self.assertEqual([("delete", "0.0.0.0/0")], self._log)
         self.assertEqual(1, self._interface.Dhcp)
+
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '.check_os_version', mock.Mock(return_value=True))
+    def test_remove_manual_network_config_with_dhcp(self):
+        # The address of a lease can look like a static one
+        self._prepare_update(dhcp=1)
+        self._winutils.remove_manual_network_config("Ethernet", 4)
+        self.assertEqual([], self._log)
+
+    @mock.patch('cloudbaseinit.osutils.windows.WindowsUtils'
+                '.check_os_version', mock.Mock(return_value=True))
+    def test_enable_dhcp_gateway_is_restored(self):
+        # Only if DHCP was not enabled before the error
+        for dhcp, routes in ((0, [("0.0.0.0/0", "192.0.2.1")]), (1, [])):
+            self._prepare_update()
+
+            def fix_network_adapter_dhcp(*_):
+                self._interface.Dhcp = dhcp
+                raise ValueError
+
+            self._winutils._fix_network_adapter_dhcp = fix_network_adapter_dhcp
+            with testutils.LogSnatcher('cloudbaseinit.osutils.windows'):
+                self.assertRaises(ValueError, self._winutils.enable_dhcp,
+                                  "Ethernet", 4, old_gateways=None)
+            self._assert_network_config(["192.0.2.10/24"], routes)
 
     def test_update_static_network_config_ipv6_scope_id(self):
         self._prepare_update(["2001:db8::10/64"], "2001:db8::1", family=23)

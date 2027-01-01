@@ -14,10 +14,14 @@
 
 """Tests of the network plugin and WindowsUtils together, on a fake Windows.
 
-The fake one follows what is known about Windows: it removes the static
+The fake one follows what was measured on Windows: it removes the static
 addresses of an IP version when DHCP is enabled for it, keeps the static
 gateway, and refuses a static address while DHCP is enabled. If DHCP for IPv4
 is enabled with MSFT_NetIPInterface, there is no lease for two minutes.
+EnableDHCP needs an IP address on the adapter. The old address is used until
+there is a lease, and a lease of the same address looks like a static one
+until the next start. What is static stays in the persistent store if the IP
+version is disabled on the adapter.
 The route and the address of the router arrive only when router discovery is
 enabled again.
 """
@@ -45,6 +49,8 @@ MAC = "52:54:00:00:00:01"
 FAMILIES = {4: 2, 6: 23}
 DEFAULT_ROUTES = {2: "0.0.0.0/0", 23: "::/0"}
 MANUAL, WELL_KNOWN, DHCP = 1, 2, 3
+# A static address after EnableDHCP, until there is a lease
+OLD = "old"
 
 LEASE = ("192.0.2.200/24", "192.0.2.1", "192.0.2.253")
 LEASE6 = ("2001:db8::200/64", "fe80::ff", "2001:db8::253")
@@ -116,6 +122,10 @@ class PowerCut(BaseException):
     pass
 
 
+class WrongOrder(BaseException):
+    """The adapter would have no IPv4 address for minutes."""
+
+
 class FakeObject(object):
     def __init__(self, **properties):
         self.__dict__.update(properties)
@@ -155,45 +165,81 @@ class FakeWindows(object):
             raise Exception("fake failure")
         self.changes.append(change)
 
-    def _add_address(self, family, address, origin):
+    def _add_address(self, family, address, origin, source=None):
+        """Add an address. The source is what the origin should be."""
         ip_address, prefix_len = address.split("/")
         self.addresses.append(FakeObject(
             InterfaceAlias=NAME, AddressFamily=family,
             IPAddress=str(netaddr.IPAddress(ip_address)),
             PrefixLength=int(prefix_len), PrefixOrigin=origin,
+            origin=source or origin, persistent=not source,
             AddressState=2 if ip_address in self.duplicates else 4))
-        address = self.addresses[-1]
-        address.Delete_ = lambda: self._delete(
-            self.addresses, address, address.IPAddress)
 
     def _add_route(self, family, prefix, next_hop, origin):
         self.routes.append(FakeObject(
             InterfaceAlias=NAME, AddressFamily=family,
-            DestinationPrefix=prefix,
+            DestinationPrefix=prefix, persistent=True,
             NextHop=str(netaddr.IPAddress(next_hop)), origin=origin))
-        route = self.routes[-1]
-        route.Delete_ = lambda: self._delete(self.routes, route, prefix)
 
-    def _delete(self, instances, instance, name):
-        self.change("delete", name)
+    def query(self, instances, operation_options=None, **query):
+        is_persistent = operation_options is not None
+        if is_persistent:
+            option, = operation_options["custom_options"]
+            assert (option["name"], option["value"]) == (
+                "PolicyStore", "PersistentStore")
+        result = []
+        for item in instances:
+            if (item.persistent and item.origin == MANUAL if is_persistent
+                    else item.AddressFamily not in self.disabled) and all(
+                        getattr(item, name) == value
+                        for name, value in query.items()):
+                row = FakeObject(**item.__dict__)
+                row.Delete_ = lambda item=item: self._delete(instances, item)
+                result.append(row)
+        return result
+
+    def _delete(self, instances, instance):
+        is_address = instances is self.addresses
+        self.change("delete", instance.IPAddress if is_address else
+                    instance.DestinationPrefix)
+        if (instance.AddressFamily == 2 and self._enabled[2] and
+                (is_address or instance.origin == DHCP)):
+            raise WrongOrder("Deleted while DHCP is enabled")
         instances.remove(instance)
 
     def _add_lease(self, family):
-        if self.dhcp_server:
-            address, gateway, _ = LEASE6 if family == 23 else LEASE
-            self._add_address(family, address, DHCP)
-            self._add_route(family, DEFAULT_ROUTES[family], gateway, DHCP)
+        if not self.dhcp_server:
+            return
+        address, gateway, _ = LEASE6 if family == 23 else LEASE
+        origin = DHCP
+        if family == 2:
+            # The old addresses were used until now
+            if any("%s/%s" % (value.IPAddress, value.PrefixLength) == address
+                   for value in self.addresses if value.origin == OLD):
+                origin = MANUAL
+            self._remove(self.addresses, family, OLD)
+        self._add_address(family, address, origin, DHCP)
+        self._add_route(family, DEFAULT_ROUTES[family], gateway, DHCP)
+
+    @staticmethod
+    def _remove(instances, family, origin):
+        instances[:] = [
+            instance for instance in instances
+            if (instance.AddressFamily, instance.origin) != (family, origin)]
 
     def _remove_lease(self, family):
-        for instances, name in ((self.addresses, "PrefixOrigin"),
-                                (self.routes, "origin")):
-            instances[:] = [
-                instance for instance in instances
-                if (instance.AddressFamily, getattr(instance, name)) !=
-                (family, DHCP)]
+        self._remove(self.addresses, family, DHCP)
+        self._remove(self.addresses, family, OLD)
+        self._remove(self.routes, family, DHCP)
 
     def start(self):
-        """The start of Windows, it asks the router then."""
+        """The start of Windows, it asks the DHCP server and the router."""
+        if self._enabled[2] and 2 not in self.disabled and self.connected:
+            self._remove_lease(2)
+            self._add_lease(2)
+        self._ask_router()
+
+    def _ask_router(self):
         if (self.router_discovery and self._enabled[23] and
                 not any((route.AddressFamily, route.origin) == (23, DHCP)
                         for route in self.routes)):
@@ -204,11 +250,18 @@ class FakeWindows(object):
         return [FakeObject(EnableDHCP=self._enable_dhcp)]
 
     def _enable_dhcp(self):
-        if not self.connected:
+        if not self.connected or not self.query(self.addresses):
             return (84,)
-        self.interfaces[2].Dhcp = 1
-        self._put(self.interfaces[2])
-        self._add_lease(2)
+        self.change("dhcp", 2, 1)
+        if not self._enabled[2]:
+            self._enabled[2] = 1
+            for address in self.query(
+                    self.addresses, AddressFamily=2, origin=MANUAL):
+                self._add_address(
+                    2, "%s/%s" % (address.IPAddress, address.PrefixLength),
+                    MANUAL, OLD)
+            self._remove(self.addresses, 2, MANUAL)
+            self._add_lease(2)
         return (0,)
 
     def _put(self, interface):
@@ -218,18 +271,17 @@ class FakeWindows(object):
             self.change("router discovery", interface.RouterDiscovery)
             self.router_discovery = interface.RouterDiscovery
             self._remove_lease(family)
-            self.start()
+            self._ask_router()
             return
         self.change("dhcp", family, interface.Dhcp)
         if interface.Dhcp == self._enabled[family]:
+            if family == 2 and interface.Dhcp:
+                raise WrongOrder("The request of EnableDHCP is cancelled")
             return
         self._enabled[family] = interface.Dhcp
-        removed = MANUAL if interface.Dhcp else DHCP
-        self.addresses[:] = [
-            address for address in self.addresses
-            if (address.AddressFamily, address.PrefixOrigin) !=
-            (family, removed)]
-        if not interface.Dhcp:
+        if interface.Dhcp:
+            self._remove(self.addresses, family, MANUAL)
+        else:
             self._remove_lease(family)
 
     def get_interfaces(self, InterfaceAlias, AddressFamily):
@@ -340,10 +392,8 @@ class DHCPTestCase(unittest.TestCase):
                 ("MSFT_NetRoute", self._windows.routes,
                  self._windows.create_route)):
             getattr(conn, name).side_effect = (
-                lambda instances=instances, **query: [
-                    instance for instance in instances
-                    if all(getattr(instance, key) == value
-                           for key, value in query.items())])
+                lambda instances=instances, **query:
+                    self._windows.query(instances, **query))
             getattr(conn, name).create.side_effect = create
 
         self._osutils = windows.WindowsUtils()
@@ -517,6 +567,15 @@ class TestDefaults(DHCPTestCase):
             self._boot(STATIC, success=False)
             self.assertTrue(self._windows.show(4)[0])
 
+    def test_dhcp_is_enabled_again_without_ipv6(self):
+        # EnableDHCP is refused if the adapter has no address at all
+        self._set_option("network_config_update", "on_change")
+        self._windows.disabled = {23}
+        self._windows.duplicates = ["192.0.2.10"]
+        self._boot(DHCP4)
+        self._boot(STATIC, success=False)
+        self._assert_network(ON_DHCP)
+
 
 class TestFirstBoot(DHCPTestCase):
 
@@ -561,6 +620,10 @@ class TestFirstBoot(DHCPTestCase):
         self._set_image()
         self._windows.dhcp_server = False
         self._boot(DHCP4)
+        # Windows uses the old address until the next start
+        self.assertEqual((True, ["198.51.100.9/24"], [], []),
+                         self._windows.show(4))
+        self._boot(DHCP4)
         self.assertEqual((True, [], [], []), self._windows.show(4))
 
     def test_failure_is_tried_again(self):
@@ -596,6 +659,74 @@ class TestFirstBoot(DHCPTestCase):
             self.assertEqual(network, self._windows.show(4))
             self.assertTrue(any("is disabled" in line for line in output))
             self.assertEqual([mock.call(1)] * 5, self._sleep.mock_calls)
+
+    def test_lease_without_ipv6(self):
+        self._set_image()
+        self._windows.disabled = {23}
+        self._boot(DHCP4)
+        self._assert_network(ON_DHCP)
+
+    def test_lease_of_the_same_address(self):
+        # Windows shows it as a static address until the next start
+        self._windows.set_static(4, [LEASE[0]], LEASE[1])
+        self._fail_ipv6(DHCP_BOTH)
+        self._assert_network(ON_DHCP, mock.ANY)
+        self._boot(DHCP_BOTH, success=False)
+        self._windows.failures = []
+        self._boot(DHCP_BOTH)
+        self._assert_network(ON_DHCP)
+
+    def test_not_connected(self):
+        self._set_image()
+        self._windows.connected = False
+        self._boot(DHCP4)
+        self.assertEqual((True, [], [], []), self._windows.show(4))
+        self._windows.connected = True
+        self._boot(DHCP4)
+        self._assert_network(ON_DHCP)
+
+    def test_address_added_by_hand_after_dhcp_failed(self):
+        # The address of the image is still there
+        self._set_image()
+        self._windows.failures = [("dhcp", 2, 1)]
+        self._boot(DHCP4, success=False)
+        self._assert_network(IMAGE)
+        self._windows._add_address(2, "192.0.2.99/24", MANUAL)
+        self._windows.failures = []
+        output = self._boot(DHCP4)
+        self.assertEqual(["192.0.2.99/24", "198.51.100.9/24"],
+                         self._windows.show(4)[1])
+        self.assertTrue(any("added by hand" in line for line in output))
+
+    def _set_disabled_ipv6_image(self):
+        self._windows.disabled = set()
+        self._windows.set_static(
+            6, ["2001:db8:9::9/64"], "2001:db8:9::1", ["2001:db8:9::53"])
+        self._windows.disabled = {23}
+        self._windows.changes.clear()
+
+    def test_image_has_disabled_ipv6(self):
+        # Its configuration would come back when IPv6 is enabled
+        self._set_image()
+        self._set_disabled_ipv6_image()
+        self._boot(NOCLOUD_DHCP_BOTH)
+        self._assert_network(ON_DHCP[:3] + (["192.0.2.54"],),
+                             (False, [], [], []))
+
+    def test_power_cut_with_disabled_ipv6(self):
+        is_cut = True
+        step = 0
+        while is_cut:
+            with self.subTest(step=step):
+                self._windows.registry.clear()
+                self._set_image()
+                self._set_disabled_ipv6_image()
+                is_cut = self._power_cut(step, NOCLOUD_DHCP_BOTH)
+                self._boot(NOCLOUD_DHCP_BOTH)
+                self._assert_network(ON_DHCP[:3] + (["192.0.2.54"],),
+                                     (False, [], [], []))
+            step += 1
+        self.assertGreater(step, 8)
 
     def test_ip_interface_appears_late(self):
         self._set_image()
@@ -638,9 +769,9 @@ class TestFirstBoot(DHCPTestCase):
 
     def test_remove_fails(self):
         self._set_image()
-        self._windows.failures = [("delete", "198.51.100.9")]
+        self._windows.failures = [("delete", "0.0.0.0/0")]
         self._boot(DHCP4, success=False)
-        self.assertEqual(IMAGE[:2], self._windows.show(4)[:2])
+        self.assertEqual(IMAGE, self._windows.show(4))
         self._windows.failures = []
         self._boot(DHCP4)
         self._assert_network(ON_DHCP)
@@ -937,6 +1068,13 @@ class TestRemoveMissingIPVersion(DHCPTestCase):
         self.assertIn("fe80::5", [address.IPAddress for address in
                                   self._windows.addresses])
 
+    def test_disabled_ipv6(self):
+        self._windows.set_static(
+            6, ["2001:db8:9::9/64"], "2001:db8:9::1", ["2001:db8:9::53"])
+        self._windows.disabled = {23}
+        self._boot(STATIC)
+        self._assert_network(ON_STATIC, self.REMOVED)
+
     def test_dhcp_is_not_changed(self):
         self._boot(ONLY_STATIC6)
         self._assert_network(ON_DHCP, self.ON_STATIC6)
@@ -1013,6 +1151,19 @@ class TestUpdate(DHCPTestCase):
         self._assert_network(ON_STATIC)
         self.assertEqual([], self._boot_changes(STATIC))
 
+    def test_static_to_dhcp_without_ipv6(self):
+        self._windows.disabled = {23}
+        self._boot(STATIC)
+        self._boot(DHCP4)
+        self._assert_network(ON_DHCP)
+
+    def test_dhcp_to_static_is_refused_without_ipv6(self):
+        self._windows.disabled = {23}
+        self._windows.duplicates = ["192.0.2.10"]
+        self._boot(DHCP4)
+        self._boot(STATIC, success=False)
+        self._assert_network(ON_DHCP)
+
     def test_static_to_dhcp_both(self):
         self._boot(STATIC_BOTH)
         self._boot(DHCP_BOTH)
@@ -1062,8 +1213,10 @@ class TestUpdate(DHCPTestCase):
         self._boot(STATIC)
         self._windows.dhcp_server = False
         self._boot(DHCP4)
-        self.assertEqual((True, [], [], []), self._windows.show(4))
+        self.assertEqual((True, ["192.0.2.10/24"], [], []),
+                         self._windows.show(4))
         self.assertEqual([], self._boot_changes(DHCP4))
+        self.assertEqual((True, [], [], []), self._windows.show(4))
         # The way back
         self._boot(STATIC)
         self._assert_network(ON_STATIC)
@@ -1125,7 +1278,7 @@ class TestUpdate(DHCPTestCase):
         self._assert_network(ON_DHCP)
 
     def test_remove_fails(self):
-        for change in (("delete", "0.0.0.0/0"), ("delete", "192.0.2.10")):
+        for change in (("delete", "0.0.0.0/0"), ("dhcp", 2, 1)):
             self._boot(STATIC)
             self._windows.failures = [change]
             self._boot(DHCP4, success=False)
@@ -1236,9 +1389,20 @@ class TestUpdate(DHCPTestCase):
         self._boot(STATIC_2, success=False)
         self.assertEqual(ON_DHCP[:3], self._windows.show(4)[:3])
 
+    def test_static_entry_removed_after_power_cut_without_ipv6(self):
+        # DHCP of the system is enabled again
+        network = "auto eth0\niface eth0 inet6 static\n" \
+            " address 2001:db8::10\n netmask 64\n"
+        self._boot(network)
+        self._cut(STATIC + network.split("\n", 1)[1],
+                  ("create", "192.0.2.10"))
+        self._windows.disabled = {23}
+        self._boot(network)
+        self.assertEqual(ON_DHCP, self._windows.show(4))
+
     def test_reverted_after_power_cut(self):
         self._boot(STATIC)
-        self._cut(DHCP4, ("delete", "192.0.2.10"))
+        self._cut(DHCP4, ("delete", "0.0.0.0/0"))
         self._boot(STATIC)
         self._assert_network(ON_STATIC)
 

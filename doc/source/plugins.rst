@@ -366,8 +366,9 @@ metadata needs an instance id. For each IP version with such an entry:
       the change.
     * If no DHCP server answers, the adapter stays on DHCP and the old address
       is not set again: it can already belong to another machine. Windows keeps
-      asking for an address. The removed address is in the log. To go back,
-      set a static address in the metadata and restart.
+      asking for an address. Until there is one, or until the next restart,
+      Windows can still use the old IPv4 address, without its gateway. To go
+      back, set a static address in the metadata and restart.
     * DNS servers next to the DHCP entry are set. Without them, the servers of
       DHCP are used.
     * IPv6 router discovery is enabled if it was disabled. After a change to
@@ -376,16 +377,20 @@ metadata needs an instance id. For each IP version with such an entry:
     * An IP version without any entry in the metadata is not changed. If there
       is a static address and a DHCP entry for the same IP version, the static
       one is used.
-    * An IP version that is disabled on the adapter is not changed. A warning is
-      written to the log. A change on a later boot, with `on_change`, is applied
-      after the IP version is enabled.
+    * DHCP is not enabled for an IP version that is disabled on the adapter. A
+      warning is written to the log. On the first boot, a static IPv6
+      configuration of the image is removed anyway, so that it does not come
+      back when IPv6 is enabled. A change on a later boot, with `on_change`, is
+      applied after the IP version is enabled.
     * If one adapter or IP version fails on the first boot, the others are
       configured and the plugin is executed again on the next boot. Then only
       the rest is done, and the DNS servers in the metadata are set again for
       the whole adapter. An address that the user added stays if the
-      configuration of the image was already removed for that IP version. If
-      the network metadata changed, the first boot starts again. If it has no
-      network configuration any more, the plugin fails until it is back.
+      configuration of the image was already removed for that IP version. It
+      stays too if DHCP for IPv4 could not be enabled, and then this IP version
+      is not changed any more. If the network metadata changed, the first boot
+      starts again. If it has no network configuration any more, the plugin
+      fails until it is back.
     * NIC teams and VLANs are not changed.
 
 If this option is enabled on an instance that is already configured, a DHCP
