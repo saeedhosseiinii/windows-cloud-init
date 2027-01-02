@@ -48,29 +48,33 @@ on Server 2022.
 - First boot of an image with a static address: DHCP, automatic IPv6 and a guest with only IPv6
 - IPv6 disabled on the adapter, on the first boot and after a change, and enabled again later
 - A first boot that fails for one IP version or one adapter, and the next starts: with the same metadata, with
-  other metadata, without the drive, and with an adapter that is added later
+  other metadata, and with an adapter that is added later
 - Addresses that were added by hand stay, also after a new password in the metadata and after a first boot
   that failed
 - A static address that another machine uses
 - A static IPv6 address without a gateway
 - Own DNS servers next to DHCP, `citype: nocloud` with and without the `[nocloud]` file names
 - `san_policy`, `timezone`, a wrong `kms_host`, `status_file` and `--status`
-- Two adapters with IPv4 and IPv6, two adapters on DHCP, a clone made with Sysprep, and
-  `enable_user_if_disabled` with a password
-- 80 power cuts on each version, with IPv4 and IPv6 and one adapter: 25 around a change between a static
-  address and DHCP, and 55 around a first boot and its second try. In many of them the change was not
-  finished yet. The next start always ended with the right addresses
+- Two adapters, one with IPv4 and IPv6 and one with IPv4, two adapters on DHCP, and a clone made with Sysprep
+- 80 power cuts on each version, with one adapter, most of them with IPv4 and IPv6: 30 around a change
+  between a static address and DHCP, and 50 around a first boot and its second try. In many of them the change
+  was not finished yet. The next start ended with the right addresses. After 3 of the cuts on Server 2025 the
+  next start could not be read, and the start after it was right
 
-Only on some versions: power cuts in the first seconds after the first use of the disk plugins, on Server 2022
-and 2025. All plugins worked on the next start.
+Only on some versions:
+
+- Power cuts in the first seconds after the first use of the disk plugins, on Server 2022 and 2025. All plugins
+  worked on the next start
+- `enable_user_if_disabled` with a password and a disabled Administrator, on Windows 11
+- The end of a DHCP lease without a server, on Server 2022 and 2025
 
 **Not tested:** other languages with 1.3.0, a logon with Remote Desktop, other hypervisors, physical computers,
 and the other platforms of Cloudbase-Init, for example OpenStack, Amazon EC2 and Azure. `network_apply_dhcp`
 was tested with the drives of Proxmox VE, not with the `network_data.json` of OpenStack. The passwords were
 checked with the logon function of Windows.
 
-**Power cuts, not tested:** two adapters, a second cut before the next boot is finished, and a real disk that
-loses its write cache.
+**Power cuts, not tested:** two adapters, a second cut on purpose before the next boot is finished, and a real
+disk that loses its write cache.
 
 ## New in 1.3.0
 
